@@ -1,91 +1,93 @@
 # ceo-mcp
 
-An MCP (Model Context Protocol) server for the Registre d'Estudis d'Opinió (REO) of the Centre d'Estudis d'Opinió (CEO, Generalitat de Catalunya), written in R. It lets AI assistants search the register, read study documents, and compute design-based estimates (proportions, crosstabs, means and trends across waves) from the anonymised microdata of single studies and of the CEO's merged files. Any MCP client works: Claude Code, Claude Desktop, OpenAI Codex, Gemini CLI, Cursor, VS Code with GitHub Copilot, and others.
+**Català** · [English](README.en.md)
 
-The package is `ceomcp`. It reads the files with `haven` and estimates variances with `survey`, using the sampling design variables automatically when a file has them. Every result carries provenance: the study, the weight, the filters, every exclusion, the bases and the design.
+Servidor MCP (Model Context Protocol), escrit en R, per al Registre d'Estudis d'Opinió (REO) del Centre d'Estudis d'Opinió (CEO, Generalitat de Catalunya). Permet als assistents d'IA cercar estudis al registre, llegir-ne els documents i calcular estimacions basades en el disseny mostral (percentatges, taules creuades, mitjanes i sèries d'onades) a partir dels microdades anonimitzades dels estudis i dels fitxers acumulats del CEO. Funciona amb qualsevol client MCP: Claude Code, Claude Desktop, OpenAI Codex, Gemini CLI, Cursor, VS Code amb GitHub Copilot i altres.
 
-A detailed user guide in Catalan, with worked examples, is in [docs/guia-usuari.md](docs/guia-usuari.md).
+El paquet es diu `ceomcp`. Llegeix els fitxers amb `haven` i estima les variàncies amb `survey`, i fa servir automàticament les variables de disseny mostral quan el fitxer en té. Cada resultat porta la informació de com s'ha obtingut: l'estudi, el pes, els filtres, cada exclusió, les bases i el disseny.
 
-## Data sources
+La [guia d'usuari](docs/guia-usuari.md) explica amb detall com fer-lo servir, amb exemples reals.
 
-* Register metadata: the open data dataset [Registre d'Estudis d'Opinió (REO) del Centre d'Estudis d'Opinió](https://analisi.transparenciacatalunya.cat/Sector-P-blic/Registre-d-Estudis-d-Opini-REO-del-Centre-d-Estudi/m5mb-xt5e), queried through the Socrata SODA API (`m5mb-xt5e`).
-* Documents and microdata: the files linked from each record, hosted at `documents.dadesobertes.gencat.cat`.
-* Merged microdata ("microdades acumulades"): the files listed on the CEO's [microdata page](https://web.gencat.cat/ca/generalitat/dades-indicadors/centre-estudis-opinio/microdades), on the same host. They are not in the register.
+## Fonts de dades
 
-No authentication is required. A Socrata application token can be set to raise rate limits (see Configuration). Data are published by the CEO under the portal's terms of use and should be cited accordingly.
+* Metadades del registre: el conjunt de dades obertes [Registre d'Estudis d'Opinió (REO) del Centre d'Estudis d'Opinió](https://analisi.transparenciacatalunya.cat/Sector-P-blic/Registre-d-Estudis-d-Opini-REO-del-Centre-d-Estudi/m5mb-xt5e), consultat a través de l'API SODA de Socrata (`m5mb-xt5e`).
+* Documents i microdades: els fitxers enllaçats a cada registre, allotjats a `documents.dadesobertes.gencat.cat`.
+* Microdades acumulades: els fitxers de la [pàgina de microdades](https://web.gencat.cat/ca/generalitat/dades-indicadors/centre-estudis-opinio/microdades) del CEO, al mateix servidor. No són al registre.
 
-## Tools
+No cal cap autenticació. Es pot configurar una clau d'aplicació de Socrata per tenir límits de consulta més alts (vegeu Configuració). Les dades les publica el CEO d'acord amb les condicions d'ús del portal i s'han de citar com correspon.
 
-All tools are read-only.
+## Eines
 
-| Tool | Purpose |
+Totes les eines són de només lectura.
+
+| Eina | Funció |
 |---|---|
-| `ceo_search_studies` | Search the register by text, collection (Baròmetres, Òmnibus, ...), thematic descriptor, fieldwork years, methodology, promoter, and availability of microdata. |
-| `ceo_get_study` | Full record for one or more REO numbers: fieldwork, universe, sample, sampling error, and links to all documents and microdata files. |
-| `ceo_read_document` | Text of a questionnaire, technical sheet or report (PDF), page by page, or snippets around a search term. |
-| `ceo_list_merged_datasets` | The merged microdata files and their identifiers. |
-| `ceo_list_variables` | List or search variables by name and label, in one or more studies or merged datasets. Also reports the weight and design variables. |
-| `ceo_describe_variables` | Variable labels, value labels, declared missing values and ranges. |
-| `ceo_frequencies` | Weighted percentages with standard errors, logit confidence intervals and design effects. |
-| `ceo_crosstab` | Weighted crosstab with column, row or total percentages, a standard error and confidence interval for every cell, and the Rao-Scott test. |
-| `ceo_summarize` | Weighted mean with standard error, confidence interval and design effect, optionally by group with a Wald test of equal means. |
-| `ceo_trend` | Percentages with confidence intervals in each wave of a merged dataset, each wave estimated with its own design. |
-| `ceo_loaded_datasets` | Files currently loaded in memory. |
+| `ceo_search_studies` | Cerca al registre per text, col·lecció (Baròmetres, Òmnibus...), descriptor temàtic, anys del treball de camp, metodologia, promotor i disponibilitat de microdades. |
+| `ceo_get_study` | Fitxa completa d'un o més estudis: treball de camp, univers, mostra, error mostral i enllaços a tots els documents i fitxers de microdades. |
+| `ceo_read_document` | Text d'un qüestionari, fitxa tècnica o informe (PDF), pàgina a pàgina, o fragments al voltant d'una expressió. |
+| `ceo_list_merged_datasets` | Els fitxers de microdades acumulades i els seus identificadors. |
+| `ceo_list_variables` | Llista o cerca variables pel nom i l'etiqueta, en un o més estudis o fitxers acumulats. Indica també el pes i les variables de disseny. |
+| `ceo_describe_variables` | Etiquetes de les variables i dels valors, valors perduts declarats i rangs. |
+| `ceo_frequencies` | Percentatges ponderats amb errors típics, intervals de confiança logit i efectes de disseny. |
+| `ceo_crosstab` | Taula creuada ponderada amb percentatges per columna, per fila o sobre el total, error típic i interval de confiança de cada cel·la, i prova de Rao-Scott. |
+| `ceo_summarize` | Mitjana ponderada amb error típic, interval de confiança i efecte de disseny, opcionalment per grups amb una prova de Wald d'igualtat de mitjanes. |
+| `ceo_trend` | Percentatges amb intervals de confiança a cada onada d'un fitxer acumulat; cada onada s'estima amb el seu propi disseny. |
+| `ceo_loaded_datasets` | Fitxers carregats a la memòria. |
 
-The recommended sequence is search, read the questionnaire, list and describe variables, and then analyse. Invalid identifiers return an error beginning with `BLOCKED` that names the tool which resolves the problem and, for variable names, suggests similar names.
+La seqüència recomanada és cercar, llegir el qüestionari, llistar i descriure les variables, i analitzar. Els identificadors no vàlids retornen un error que comença per `BLOCKED`, que indica quina eina resol el problema i, en el cas dels noms de variables, suggereix noms semblants.
 
-The analysis tools share these arguments:
+Les eines d'anàlisi comparteixen aquests paràmetres:
 
-| Argument | Meaning |
+| Paràmetre | Significat |
 |---|---|
-| `reo` | A REO number, or a merged dataset id such as `"bop_presencial"`. |
-| `weight` | `"auto"` (default), `"none"`, or a variable name. |
-| `filters` | Cases to keep, as text: `"EDAT_GR=1,2; SEXE=2"`. |
-| `drop_dk_na` | Exclude "no ho sap" / "no contesta" categories (default `false`, `true` for means). |
-| `exclude_codes` | Further codes to exclude, as text: `"P29=98,99"`. |
-| `keep_declared_missing` | Keep values declared missing in the SPSS file. |
-| `cluster`, `strata` | `"auto"` (default), `"none"`, or a variable name. See Methodological notes. |
-| `conf_level` | Confidence level (default 0.95). |
-| `file_index` | Which microdata file to use when a study has several. |
+| `reo` | Un número REO o l'identificador d'un fitxer acumulat, com ara `"bop_presencial"`. |
+| `weight` | `"auto"` (per defecte), `"none"` o el nom d'una variable. |
+| `filters` | Casos que es mantenen, com a text: `"EDAT_GR=1,2; SEXE=2"`. |
+| `drop_dk_na` | Exclou les categories "no ho sap" / "no contesta" (per defecte `false`; `true` per a les mitjanes). |
+| `exclude_codes` | Altres codis a excloure, com a text: `"P29=98,99"`. |
+| `keep_declared_missing` | Manté els valors declarats perduts al fitxer SPSS. |
+| `cluster`, `strata` | `"auto"` (per defecte), `"none"` o el nom d'una variable. Vegeu Notes metodològiques. |
+| `conf_level` | Nivell de confiança (per defecte 0,95). |
+| `file_index` | Quin fitxer de microdades cal fer servir quan un estudi en té diversos. |
 
-### Merged datasets
+### Fitxers acumulats
 
-| Id | File |
+| Identificador | Fitxer |
 |---|---|
-| `bop_presencial` | Baròmetre d'Opinió Política, face-to-face waves since 2014 (34 waves, 61,838 interviews, 1,560 variables; about 250 MB) |
-| `bop_telefonica` | Baròmetre d'Opinió Política, telephone waves 2006-2013 |
-| `context` | Context surveys |
-| `vdg_telefonica`, `vdg_presencial`, `vdg_autoadministrada` | Valoració del Govern, by survey mode |
+| `bop_presencial` | Baròmetre d'Opinió Política, onades presencials des del 2014 (34 onades, 61.838 entrevistes, 1.560 variables; uns 250 MB) |
+| `bop_telefonica` | Baròmetre d'Opinió Política, onades telefòniques 2006-2013 |
+| `context` | Enquestes de context |
+| `vdg_telefonica`, `vdg_presencial`, `vdg_autoadministrada` | Valoració del Govern, segons el mètode de recollida |
 | `debats` | Debats |
-| `longitudinal` | Longitudinal survey |
+| `longitudinal` | Enquesta longitudinal |
 
-The id replaces the REO number in every microdata tool. Each record keeps the REO number of its wave in the variable `REO`, so waves can be filtered (`"REO=1169"`) or compared with `ceo_trend`. Files are read lazily: variable names and labels come from the file header, and only the columns an analysis needs are read (a couple of seconds for the largest file). The CEO updates merged files as waves are added, so the server checks once a day whether a newer version is published and downloads it if so.
+L'identificador substitueix el número REO a totes les eines de microdades. Cada entrevista conserva el número REO de la seva onada a la variable `REO`, de manera que es poden filtrar onades (`"REO=1169"`) o comparar-les amb `ceo_trend`. Els fitxers es llegeixen a mesura que cal: els noms i les etiquetes de les variables surten de la capçalera, i de les dades només es llegeixen les columnes que necessita cada anàlisi (un parell de segons per al fitxer més gran). El CEO actualitza els fitxers acumulats quan hi afegeix onades, i per això el servidor comprova un cop al dia si n'hi ha una versió nova i, si n'hi ha, la descarrega.
 
-## Installation
+## Instal·lació
 
-Requirements: R 4.1 or later.
+Requisits: R 4.1 o posterior.
 
 ```r
 install.packages("remotes")
 remotes::install_github("jordi-munoz/ceo-mcp")
 ```
 
-On Windows, R may print a message asking to install Rtools; the package is pure R and does not need it.
+A Windows, R pot demanar que s'instal·li Rtools: no cal, el paquet és R pur.
 
-Check access to the live register and load one study (by default REO 1169, the second 2026 wave of the Baròmetre d'Opinió Política), or download a merged file in advance:
+Per comprovar l'accés al registre i carregar un estudi (per defecte el REO 1169, la 2a onada de 2026 del Baròmetre d'Opinió Política), o per descarregar per avançat un fitxer acumulat:
 
 ```bash
 Rscript -e "ceomcp::check()"
 Rscript -e "ceomcp::check('bop_presencial')"
 ```
 
-Download the largest merged file in advance: 250 MB may take longer than a client's tool timeout.
+Convé descarregar per avançat el fitxer acumulat més gran: 250 MB poden trigar més que el temps que un client espera una eina.
 
-## Connecting a client
+## Connectar un client
 
-Every client needs the same command: `Rscript` with the arguments `-e ceomcp::serve()`. If the client cannot find `Rscript`, give its full path; on Windows it is usually `C:\Program Files\R\R-x.y.z\bin\Rscript.exe`.
+Tots els clients necessiten la mateixa ordre: `Rscript` amb els arguments `-e ceomcp::serve()`. Si el client no troba `Rscript`, indiqueu-ne la ruta completa; a Windows sol ser `C:\Program Files\R\R-x.y.z\bin\Rscript.exe`.
 
-The first analysis of a study downloads its microdata, and a trend across many waves can take around 15 seconds. Raise the client's tool timeout where it allows it.
+La primera anàlisi d'un estudi en descarrega els microdades, i una sèrie de moltes onades pot trigar uns 15 segons. Augmenteu el temps d'espera de les eines del client quan ho permeti.
 
 ### Claude Code
 
@@ -108,13 +110,13 @@ Settings, Developer, Edit Config (`claude_desktop_config.json`):
 }
 ```
 
-### OpenAI Codex (CLI and IDE extension)
+### OpenAI Codex (CLI i extensió per a l'editor)
 
 ```bash
 codex mcp add ceo -- Rscript -e "ceomcp::serve()"
 ```
 
-or in `~/.codex/config.toml`:
+o bé, a `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.ceo]
@@ -126,7 +128,7 @@ tool_timeout_sec = 300
 
 ### Gemini CLI
 
-`~/.gemini/settings.json` (timeout in milliseconds):
+`~/.gemini/settings.json` (temps d'espera en mil·lisegons):
 
 ```json
 {
@@ -142,11 +144,11 @@ tool_timeout_sec = 300
 
 ### Cursor
 
-`~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project), with the same `mcpServers` block as Claude Desktop.
+`~/.cursor/mcp.json` (tots els projectes) o `.cursor/mcp.json` (un sol projecte), amb el mateix bloc `mcpServers` que Claude Desktop.
 
-### VS Code (GitHub Copilot agent mode)
+### VS Code (mode agent de GitHub Copilot)
 
-`.vscode/mcp.json` in the workspace, or the user configuration opened with *MCP: Open User Configuration*:
+`.vscode/mcp.json` al projecte, o la configuració d'usuari que s'obre amb *MCP: Open User Configuration*:
 
 ```json
 {
@@ -160,17 +162,17 @@ tool_timeout_sec = 300
 }
 ```
 
-### Streamable HTTP
+### HTTP
 
-For clients that connect to a URL rather than launching a process:
+Per als clients que es connecten a una adreça en lloc de llançar el procés:
 
 ```bash
 Rscript -e "ceomcp::serve('http', port = 8000)"
 ```
 
-## Using the functions from R
+## Fer servir les funcions des d'R
 
-The estimators can be called directly, without an assistant:
+Les funcions d'estimació es poden cridar directament, sense cap assistent:
 
 ```r
 library(ceomcp)
@@ -183,64 +185,64 @@ bop <- load_study("bop_presencial")
 svy_trend(bop, "ACTITUD_INDEPENDENCIA", drop_dk_na = TRUE)
 ```
 
-## Configuration
+## Configuració
 
-Environment variables, all optional.
+Variables d'entorn, totes opcionals.
 
-| Variable | Default | Meaning |
+| Variable | Per defecte | Significat |
 |---|---|---|
-| `CEO_MCP_CACHE_DIR` | `~/.cache/ceo-mcp` | Where downloaded files and extracted text are stored. |
-| `CEO_MCP_MAX_DATASETS` | `4` | Number of microdata files kept in memory. |
-| `CEO_MCP_MAX_DOWNLOAD_MB` | `500` | Maximum size of a single download. |
-| `CEO_MCP_REGISTRY_TTL` | `3600` | Seconds register queries are cached in memory. |
-| `CEO_MCP_MERGED_REFRESH` | `86400` | Seconds between checks for a new version of a merged file. |
-| `CEO_MCP_HTTP_TIMEOUT` | `60` | Timeout for register queries, in seconds. |
-| `CEO_MCP_DOWNLOAD_TIMEOUT` | `300` | Timeout for file downloads, in seconds. |
-| `SOCRATA_APP_TOKEN` | none | Socrata application token. |
+| `CEO_MCP_CACHE_DIR` | `~/.cache/ceo-mcp` | On es desen els fitxers descarregats i el text extret dels PDF. |
+| `CEO_MCP_MAX_DATASETS` | `4` | Nombre de fitxers de microdades que es mantenen a la memòria. |
+| `CEO_MCP_MAX_DOWNLOAD_MB` | `500` | Mida màxima d'una descàrrega. |
+| `CEO_MCP_REGISTRY_TTL` | `3600` | Segons que es guarden a la memòria les consultes al registre. |
+| `CEO_MCP_MERGED_REFRESH` | `86400` | Segons entre comprovacions de si hi ha una versió nova d'un fitxer acumulat. |
+| `CEO_MCP_HTTP_TIMEOUT` | `60` | Temps màxim d'espera de les consultes al registre, en segons. |
+| `CEO_MCP_DOWNLOAD_TIMEOUT` | `300` | Temps màxim d'espera de les descàrregues, en segons. |
+| `SOCRATA_APP_TOKEN` | cap | Clau d'aplicació de Socrata. |
 
-Files of single studies are cached permanently, since published documents do not change; merged files are checked as described above. Delete the cache directory to force a refresh.
+Els fitxers dels estudis es desen de manera permanent, perquè els documents publicats no canvien; els fitxers acumulats es comproven com s'ha explicat més amunt. Per forçar una actualització, esborreu la carpeta de la memòria cau.
 
-## Methodological notes
+## Notes metodològiques
 
-Every analytical result includes a `method` block with the REO number or merged dataset, the file used, the weight, the filters, every exclusion with its count, the unweighted and weighted bases, and the design. Figures reported from the server should carry this information.
+Cada resultat analític inclou un bloc `method` amb el número REO o el fitxer acumulat, el fitxer utilitzat, el pes, els filtres, cada exclusió amb el nombre de casos, les bases sense ponderar i ponderades, i el disseny. Les xifres que s'obtinguin del servidor haurien d'anar acompanyades d'aquesta informació.
 
-* Weights. With `weight="auto"` the server looks for a weight variable by name (`PONDERA`, `PES`, `PESO`, `WEIGHT`, ...) and then by label. If none is found, estimates are unweighted and the `method` block says so. A detected weight may be constant: in the 2026 Baròmetres, `PONDERA` is 1 for every case.
-* Missing values. Values declared missing in the SPSS file are excluded by default. Categories labelled as "no ho sap", "no contesta", "NS/NC" and similar are kept in frequencies and crosstabs, as in the CEO's published tables, unless `drop_dk_na=true`. They are dropped by default for means. Further codes can be excluded with `exclude_codes`.
-* Sampling design. The face-to-face Baròmetres sample census sections within strata of politically similar sections. Their files carry the section (`SECCIO_TEORICA`, from 2019) and the stratum (`CLUSTER_21` from 2022, `CLUSTER_24` from mid-2025). With the default `cluster="auto"` and `strata="auto"`, the server uses these variables whenever every analysed case has them; in merged files, clusters and strata are defined within each wave. When they are missing, as in earlier waves and most other studies, the sample is treated as weighted simple random sampling and standard errors are likely to be too small: in the 2019-2020 waves, which have sections but no strata, design effects are around 2.
-* Inference. Variances are estimated by Taylor linearisation; percentages get logit intervals; crosstabs use the Rao-Scott second-order correction; differences in means use a design-based Wald test. Design effects are relative to simple random sampling of the same number of cases.
-* Comparability. Variable names, codes and question wording change across waves. Use `ceo_list_variables` on several REO numbers and check the questionnaires before comparing estimates over time.
-* Coverage. Many older studies, and most studies in the collection "Resta d'estudis de la Generalitat", have documents but no microdata. Some microdata are only published as CSV or Excel files; CSV files carry no labels, and Excel files are not supported.
+* Ponderació. Amb `weight="auto"` el servidor busca una variable de ponderació pel nom (`PONDERA`, `PES`, `PESO`, `WEIGHT`...) i després per l'etiqueta. Si no en troba cap, les estimacions són sense ponderar i el bloc `method` ho diu. Un pes detectat pot ser constant: als Baròmetres de 2026, `PONDERA` val 1 per a tothom.
+* Valors perduts. Els valors declarats perduts al fitxer SPSS s'exclouen per defecte. Les categories etiquetades com a "no ho sap", "no contesta", "NS/NC" i semblants es mantenen als percentatges i a les taules, com a les taules publicades pel CEO, tret que s'indiqui `drop_dk_na=true`. A les mitjanes s'exclouen per defecte. Es poden excloure altres codis amb `exclude_codes`.
+* Disseny mostral. Els Baròmetres presencials seleccionen seccions censals dins d'estrats de seccions de comportament polític semblant. Els seus fitxers recullen la secció (`SECCIO_TEORICA`, des del 2019) i l'estrat (`CLUSTER_21` des del 2022, `CLUSTER_24` des de mitjan 2025). Amb els valors per defecte `cluster="auto"` i `strata="auto"`, el servidor fa servir aquestes variables sempre que totes les entrevistes analitzades en tinguin; als fitxers acumulats, els conglomerats i els estrats es defineixen dins de cada onada. Quan no hi són, com a les onades anteriors i a la majoria d'altres estudis, la mostra es tracta com una mostra aleatòria simple ponderada, i els errors típics probablement queden curts: a les onades de 2019 i 2020, que tenen seccions però no estrats, els efectes de disseny són d'aproximadament 2.
+* Inferència. Les variàncies s'estimen per linealització de Taylor; els percentatges tenen intervals logit; les taules creuades fan servir la correcció de Rao-Scott de segon ordre; les diferències de mitjanes, una prova de Wald basada en el disseny. Els efectes de disseny es calculen respecte d'una mostra aleatòria simple amb el mateix nombre de casos.
+* Comparabilitat. Els noms de les variables, els codis i la redacció de les preguntes canvien d'una onada a l'altra. Feu servir `ceo_list_variables` amb diversos números REO i reviseu els qüestionaris abans de comparar estimacions al llarg del temps.
+* Cobertura. Molts estudis antics, i la majoria dels de la col·lecció "Resta d'estudis de la Generalitat", tenen documents però no microdades. Alguns microdades només es publiquen en CSV o Excel; els CSV no tenen etiquetes, i els Excel no es poden llegir.
 
-## Limitations of the MCP layer
+## Limitacions de la capa MCP
 
-The server uses [mcptools](https://posit-dev.github.io/mcptools/). It handles one request at a time, so a long download or trend delays other calls until it finishes. It also reports a generic server name and instructions to the client; the recommended workflow is therefore written into the descriptions of the tools.
+El servidor fa servir [mcptools](https://posit-dev.github.io/mcptools/). Atén les peticions d'una en una, de manera que una descàrrega llarga o una sèrie d'onades endarrereix les altres crides fins que acaba. A més, envia al client un nom de servidor i unes instruccions genèriques; per això el flux de treball recomanat és a la descripció de les eines.
 
-## Development
+## Desenvolupament
 
 ```r
 testthat::test_local()
 ```
 
-The tests run offline. They use real register records and a synthetic SPSS file and PDF served through fake network functions, and they compare weighted estimates against independent calculations.
+Les proves funcionen sense connexió. Fan servir registres reals del REO i un fitxer SPSS i un PDF sintètics, servits a través de funcions de xarxa simulades, i comparen les estimacions ponderades amb càlculs independents.
 
-Code layout:
+Organització del codi:
 
 ```
 R/
-  config.R      endpoints, catalogues and settings
-  http.R        network access (register queries, downloads, version checks)
-  register.R    register search and records, cache and downloads
-  documents.R   PDF text extraction and search
-  microdata.R   reading SPSS, Stata and CSV files lazily; metadata; weight detection
-  stats.R       design-based estimates with survey
-  tools.R       MCP tool definitions
-  server.R      serve() and check()
+  config.R      adreces, catàlegs i configuració
+  http.R        accés a la xarxa (consultes al registre, descàrregues, comprovació de versions)
+  register.R    cerca i fitxes del registre, memòria cau i descàrregues
+  documents.R   extracció i cerca de text dels PDF
+  microdata.R   lectura progressiva de fitxers SPSS, Stata i CSV; metadades; detecció del pes
+  stats.R       estimacions basades en el disseny amb survey
+  tools.R       definició de les eines MCP
+  server.R      serve() i check()
 docs/
-  guia-usuari.md user guide (Catalan)
+  guia-usuari.md guia d'usuari
 ```
 
-Version 0.1 was a Python server with an optional R companion for the statistics. It is in the repository history.
+La versió 0.1 era un servidor en Python amb un complement opcional en R per a l'estadística. Es conserva a l'historial del repositori.
 
-## Licence
+## Llicència
 
-Released under the [European Union Public Licence v1.2](LICENSE) (EUPL-1.2).
+Publicat amb la [Llicència Pública de la Unió Europea v1.2](LICENSE) (EUPL-1.2).
