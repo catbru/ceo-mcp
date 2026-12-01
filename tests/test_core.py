@@ -57,8 +57,11 @@ def test_dk_na_labels():
 
 async def test_dataset_loading_and_metadata(state):
     ds = await state.dataset("9999")
-    assert len(ds.df) == 400
+    assert ds.n_rows == 400
+    # Only metadata is read until a column is needed.
+    assert len(ds.loaded.columns) == 0
     assert ds.detect_weight() == "PONDERA"
+    assert list(ds.loaded.columns) == ["PONDERA"]
     found = ds.search_variables("independent")
     assert [v["name"] for v in found] == ["P29"]
     desc = ds.describe_variable("ESQ_DRET")

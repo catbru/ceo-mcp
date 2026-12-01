@@ -8,7 +8,8 @@ Two layers are used:
   entries because a single survey file can take tens of megabytes in memory.
 
 Downloaded files are cached on disk by ``client.CEOClient``; documents and
-microdata published in the register are immutable once released.
+microdata published in the register are immutable once released, while merged
+microdata files are checked for new versions.
 """
 
 from __future__ import annotations

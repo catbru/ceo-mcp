@@ -2,16 +2,19 @@
 
 WORKFLOW <- paste(
   "Find the study, read the questionnaire and look up variable names and codes",
-  "with the ceo server (ceo_search_studies, ceo_read_document, ceo_list_variables,",
-  "ceo_describe_variables) before calling this tool. Report the REO number, weight,",
-  "base and confidence level from the 'method' block with any figure."
+  "with the ceo server (ceo_search_studies, ceo_list_merged_datasets, ceo_read_document,",
+  "ceo_list_variables, ceo_describe_variables) before calling this tool. Report the REO",
+  "number or merged dataset, weight, base, design and confidence level from the",
+  "'method' block with any figure."
 )
 
 READ_ONLY <- list(read_only_hint = TRUE, idempotent_hint = TRUE, open_world_hint = TRUE)
 
 common_arguments <- function() {
   list(
-    reo = ellmer::type_string("REO number, e.g. \"1169\"."),
+    reo = ellmer::type_string(
+      "REO number, e.g. \"1169\", or a merged dataset id such as \"bop_presencial\"."
+    ),
     weight = ellmer::type_string(
       "\"auto\" (default: detect the weight variable, e.g. PONDERA), \"none\" for unweighted, or a variable name.",
       required = FALSE
@@ -27,10 +30,16 @@ common_arguments <- function() {
     ),
     keep_declared_missing = ellmer::type_boolean("Keep values declared missing in the SPSS file.", required = FALSE),
     cluster = ellmer::type_string(
-      "Primary sampling unit variable, if the file has one. Omit to treat the sample as weighted simple random sampling.",
+      paste(
+        "Primary sampling unit variable. \"auto\" (default) uses SECCIO_TEORICA or ID_RUTA when every",
+        "analysed case has one; \"none\" ignores clustering; or a variable name."
+      ),
       required = FALSE
     ),
-    strata = ellmer::type_string("Stratum variable, if the file has one.", required = FALSE),
+    strata = ellmer::type_string(
+      "Stratum variable. \"auto\" (default) uses CLUSTER_24 or CLUSTER_21 when every analysed case has one; \"none\"; or a variable name.",
+      required = FALSE
+    ),
     conf_level = ellmer::type_number("Confidence level for intervals (default 0.95).", required = FALSE),
     file_index = ellmer::type_integer("Microdata file (1-5) when a study has several; default picks the .sav file.", required = FALSE)
   )
@@ -43,8 +52,8 @@ run_tool <- function(expr) {
 }
 
 tool_frequencies <- function(reo, variable, weight = "auto", filters = NULL, drop_dk_na = FALSE,
-                             exclude_codes = NULL, keep_declared_missing = FALSE, cluster = NULL,
-                             strata = NULL, conf_level = 0.95, file_index = NULL) {
+                             exclude_codes = NULL, keep_declared_missing = FALSE, cluster = "auto",
+                             strata = "auto", conf_level = 0.95, file_index = NULL) {
   run_tool(svy_frequencies(
     load_study(reo, file_index), variable,
     conf_level = conf_level, weight = weight, filters = filters, drop_dk_na = drop_dk_na,
@@ -55,7 +64,7 @@ tool_frequencies <- function(reo, variable, weight = "auto", filters = NULL, dro
 
 tool_crosstab <- function(reo, row, column, percent = "column", weight = "auto", filters = NULL,
                           drop_dk_na = FALSE, exclude_codes = NULL, keep_declared_missing = FALSE,
-                          cluster = NULL, strata = NULL, conf_level = 0.95, file_index = NULL) {
+                          cluster = "auto", strata = "auto", conf_level = 0.95, file_index = NULL) {
   run_tool(svy_crosstab(
     load_study(reo, file_index), row, column,
     percent = percent, conf_level = conf_level, weight = weight, filters = filters,
@@ -65,11 +74,22 @@ tool_crosstab <- function(reo, row, column, percent = "column", weight = "auto",
 }
 
 tool_mean <- function(reo, variable, by = NULL, weight = "auto", filters = NULL, drop_dk_na = TRUE,
-                      exclude_codes = NULL, keep_declared_missing = FALSE, cluster = NULL,
-                      strata = NULL, conf_level = 0.95, file_index = NULL) {
+                      exclude_codes = NULL, keep_declared_missing = FALSE, cluster = "auto",
+                      strata = "auto", conf_level = 0.95, file_index = NULL) {
   run_tool(svy_mean(
     load_study(reo, file_index), variable,
     by = by, conf_level = conf_level, drop_dk_na = drop_dk_na, weight = weight, filters = filters,
+    exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing,
+    cluster = cluster, strata = strata
+  ))
+}
+
+tool_trend <- function(reo, variable, wave = NULL, weight = "auto", filters = NULL, drop_dk_na = FALSE,
+                       exclude_codes = NULL, keep_declared_missing = FALSE, cluster = "auto",
+                       strata = "auto", conf_level = 0.95, file_index = NULL) {
+  run_tool(svy_trend(
+    load_study(reo, file_index), variable,
+    wave = wave, conf_level = conf_level, filters = filters, weight = weight, drop_dk_na = drop_dk_na,
     exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing,
     cluster = cluster, strata = strata
   ))
@@ -83,8 +103,8 @@ ceo_tools <- function() {
       tool_frequencies,
       name = "ceo_svy_frequencies",
       description = paste(
-        "Weighted frequency distribution of one variable in a CEO study, with design-based",
-        "standard errors, confidence intervals (logit) and design effects for each category.",
+        "Weighted frequency distribution of one variable in a CEO study or merged dataset, with",
+        "design-based standard errors, confidence intervals (logit) and design effects for each category.",
         WORKFLOW
       ),
       arguments = c(list(variable = ellmer::type_string("Variable name.")), common_arguments()),
@@ -121,6 +141,25 @@ ceo_tools <- function() {
         list(
           variable = ellmer::type_string("Numeric variable."),
           by = ellmer::type_string("Optional grouping variable.", required = FALSE)
+        ),
+        common_arguments()
+      ),
+      annotations = annotations
+    ),
+    ellmer::tool(
+      tool_trend,
+      name = "ceo_svy_trend",
+      description = paste(
+        "Distribution of one variable in each wave of a merged dataset (e.g. \"bop_presencial\"),",
+        "with a confidence interval for every percentage. Each wave is estimated with its own",
+        "design. Waves where the question was not asked are listed separately. Check that",
+        "wording and codes did not change across waves before reading the series as a trend.",
+        WORKFLOW
+      ),
+      arguments = c(
+        list(
+          variable = ellmer::type_string("Variable name."),
+          wave = ellmer::type_string("Variable identifying waves; default REO.", required = FALSE)
         ),
         common_arguments()
       ),

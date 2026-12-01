@@ -3,22 +3,30 @@
 SPSS files (.sav) are the preferred source because they carry variable labels,
 value labels and declared missing values. CSV files are supported as a fallback
 but contain only codes.
+
+SPSS files are read lazily: the metadata come from the file header, and the
+values of each column are read the first time an analysis needs them. Merged
+files hold over a thousand variables and tens of thousands of cases, and
+reading a few columns takes a couple of seconds where reading everything
+would take most of a gigabyte of memory.
 """
 
 from __future__ import annotations
 
 import difflib
 import re
+import threading
 import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
 import pyreadstat
 
+from .config import CLUSTER_VARIABLES, STRATA_VARIABLES
 from .models import MicrodataFile
 
 # Preferred order when a study offers several microdata files.
@@ -60,29 +68,56 @@ class Dataset:
     reo: str
     title: str | None
     file: MicrodataFile
-    df: pd.DataFrame
+    variables: list[str]
+    n_rows: int
     variable_labels: dict[str, str | None]
     value_labels: dict[str, dict[Any, str]]
     missing_ranges: dict[str, list[dict[str, Any]]]
     measures: dict[str, str] = field(default_factory=dict)
+    string_variables: set[str] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
+    merged: bool = False
+    path_mtime: float | None = None
+    # Reads the given columns from the file; None when all columns are in memory.
+    reader: Callable[[list[str]], pd.DataFrame] | None = None
+    loaded: pd.DataFrame = field(default_factory=pd.DataFrame)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    # ----------------------------------------------------------------- columns
+
+    def frame(self, columns: list[str]) -> pd.DataFrame:
+        """The given columns, reading from the file those not yet in memory."""
+        wanted = list(dict.fromkeys(columns))
+        with self._lock:
+            missing = [c for c in wanted if c not in self.loaded.columns]
+            if missing:
+                if self.reader is None:
+                    raise KeyError(f"Unknown columns: {missing}")
+                new = self.reader(missing)
+                new.index = pd.RangeIndex(self.n_rows)
+                self.loaded = pd.concat([self.loaded, new], axis=1) if len(self.loaded.columns) else new
+            return self.loaded[wanted]
+
+    def column(self, name: str) -> pd.Series:
+        return self.frame([name])[name]
+
+    def is_numeric(self, var: str) -> bool:
+        if var in self.loaded.columns:
+            return pd.api.types.is_numeric_dtype(self.loaded[var])
+        return var not in self.string_variables
 
     # --------------------------------------------------------------- variables
 
-    @property
-    def variables(self) -> list[str]:
-        return list(self.df.columns)
-
     def resolve(self, name: str) -> str | None:
         """Return the actual column name for ``name`` (case-insensitive)."""
-        if name in self.df.columns:
+        if name in self.variables:
             return name
-        lowered = {c.lower(): c for c in self.df.columns}
+        lowered = {c.lower(): c for c in self.variables}
         return lowered.get(name.lower())
 
     def similar_variables(self, name: str, n: int = 8) -> list[str]:
         """Variable names close to ``name``, to suggest when a name is not found."""
-        lowered = {c.lower(): c for c in self.df.columns}
+        lowered = {c.lower(): c for c in self.variables}
         close = difflib.get_close_matches(name.lower(), list(lowered), n=n, cutoff=0.8)
         prefix = [k for k in lowered if len(name) >= 3 and k.startswith(name.lower())]
         return [lowered[k] for k in dict.fromkeys(close + prefix)][:n]
@@ -102,7 +137,7 @@ class Dataset:
         return mask
 
     def describe_variable(self, var: str, max_labels: int = 60) -> dict[str, Any]:
-        s = self.df[var]
+        s = self.column(var)
         labels = self.labels_for(var)
         info: dict[str, Any] = {
             "name": var,
@@ -130,7 +165,7 @@ class Dataset:
     def search_variables(self, query: str | None, include_value_labels: bool = False) -> list[dict[str, Any]]:
         terms = [t for t in normalise(query).split() if t] if query else []
         out = []
-        for var in self.df.columns:
+        for var in self.variables:
             label = self.variable_labels.get(var) or ""
             haystack = normalise(var) + " " + normalise(label)
             if include_value_labels:
@@ -145,10 +180,18 @@ class Dataset:
                 )
         return out
 
+    def design_variables(self) -> dict[str, list[str]]:
+        """Sampling design variables present in the file, by role."""
+        found = {
+            "cluster": [v for v in CLUSTER_VARIABLES if v in self.variables],
+            "strata": [v for v in STRATA_VARIABLES if v in self.variables],
+        }
+        return {k: v for k, v in found.items() if v}
+
     # ------------------------------------------------------------------ weights
 
     def detect_weight(self) -> str | None:
-        numeric = [c for c in self.df.columns if pd.api.types.is_numeric_dtype(self.df[c])]
+        numeric = [c for c in self.variables if self.is_numeric(c)]
         by_norm = {normalise(c): c for c in numeric}
         for cand in WEIGHT_NAMES:
             if cand in by_norm and self._plausible_weight(by_norm[cand]):
@@ -163,12 +206,12 @@ class Dataset:
         return None
 
     def _plausible_weight(self, var: str) -> bool:
-        s = pd.to_numeric(self.df[var], errors="coerce").dropna()
-        if s.empty or (s < 0).any():
-            return False
         # Weights are positive, not labelled categories, and average around 1
         # (or around a population expansion factor). Reject obvious IDs.
         if self.value_labels.get(var):
+            return False
+        s = pd.to_numeric(self.column(var), errors="coerce").dropna()
+        if s.empty or (s < 0).any():
             return False
         return s.nunique() > 1 or float(s.iloc[0]) == 1.0
 
@@ -213,18 +256,16 @@ def _extract_zip(path: Path) -> Path:
         return out
 
 
-def _read_spss(path: Path) -> tuple[pd.DataFrame, Any, list[str]]:
+def _read_spss_metadata(path: Path) -> tuple[Any, dict[str, Any], list[str]]:
     notes: list[str] = []
     last_exc: Exception | None = None
     for encoding in (None, "LATIN1", "CP1252"):
+        kwargs: dict[str, Any] = {"encoding": encoding} if encoding else {}
         try:
-            kwargs: dict[str, Any] = {"user_missing": True, "apply_value_formats": False}
-            if encoding:
-                kwargs["encoding"] = encoding
-            df, meta = pyreadstat.read_sav(str(path), **kwargs)
+            _, meta = pyreadstat.read_sav(str(path), metadataonly=True, user_missing=True, **kwargs)
             if encoding:
                 notes.append(f"File read with encoding {encoding}.")
-            return df, meta, notes
+            return meta, kwargs, notes
         except Exception as exc:  # pyreadstat raises several error types
             last_exc = exc
     raise ValueError(f"Could not read SPSS file: {last_exc}")
@@ -240,47 +281,71 @@ def _read_csv(path: Path) -> pd.DataFrame:
     raise ValueError(f"Could not read CSV file: {last_exc}")
 
 
-def load_dataset(reo: str, title: str | None, file: MicrodataFile, path: Path) -> Dataset:
+def from_frame(reo: str, title: str | None, file: MicrodataFile, df: pd.DataFrame, **meta: Any) -> Dataset:
+    """A dataset whose columns are all in memory."""
+    df = df.reset_index(drop=True)
+    return Dataset(
+        reo=reo,
+        title=title,
+        file=file,
+        variables=list(df.columns),
+        n_rows=len(df),
+        variable_labels=meta.pop("variable_labels", None) or {c: None for c in df.columns},
+        value_labels=meta.pop("value_labels", None) or {},
+        missing_ranges=meta.pop("missing_ranges", None) or {},
+        loaded=df,
+        **meta,
+    )
+
+
+def load_dataset(reo: str, title: str | None, file: MicrodataFile, path: Path, merged: bool = False) -> Dataset:
     fmt = file.format
     if fmt == "zip":
         path = _extract_zip(path)
         fmt = path.suffix.lower().lstrip(".")
 
     if fmt in ("sav", "zsav"):
-        df, meta, notes = _read_spss(path)
+        meta, kwargs, notes = _read_spss_metadata(path)
+
+        def reader(columns: list[str]) -> pd.DataFrame:
+            df, _ = pyreadstat.read_sav(
+                str(path), usecols=columns, user_missing=True, apply_value_formats=False, **kwargs
+            )
+            return df[columns]
+
+        n_rows = meta.number_rows
+        if n_rows is None:
+            n_rows = len(reader(meta.column_names[:1]))
+        types = getattr(meta, "readstat_variable_types", {}) or {}
         return Dataset(
             reo=reo,
             title=title,
             file=file,
-            df=df,
+            variables=list(meta.column_names),
+            n_rows=int(n_rows),
             variable_labels=dict(meta.column_names_to_labels or {}),
             value_labels=dict(meta.variable_value_labels or {}),
             missing_ranges=dict(getattr(meta, "missing_ranges", {}) or {}),
             measures=dict(getattr(meta, "variable_measure", {}) or {}),
+            string_variables={c for c, t in types.items() if t == "string"},
             notes=notes,
+            merged=merged,
+            path_mtime=path.stat().st_mtime,
+            reader=reader,
         )
     if fmt == "dta":
         df, meta = pyreadstat.read_dta(str(path), apply_value_formats=False)
-        return Dataset(
-            reo=reo,
-            title=title,
-            file=file,
-            df=df,
+        return from_frame(
+            reo, title, file, df,
             variable_labels=dict(meta.column_names_to_labels or {}),
             value_labels=dict(meta.variable_value_labels or {}),
-            missing_ranges={},
+            merged=merged, path_mtime=path.stat().st_mtime,
         )
     if fmt == "csv":
-        df = _read_csv(path)
-        return Dataset(
-            reo=reo,
-            title=title,
-            file=file,
-            df=df,
-            variable_labels={c: None for c in df.columns},
-            value_labels={},
-            missing_ranges={},
+        return from_frame(
+            reo, title, file, _read_csv(path),
             notes=["CSV file: no variable labels, value labels or declared missing values are available."],
+            merged=merged, path_mtime=path.stat().st_mtime,
         )
     raise ValueError(
         f"Microdata format '{fmt}' is not supported. Use file_index to choose a .sav or .csv file if one exists."

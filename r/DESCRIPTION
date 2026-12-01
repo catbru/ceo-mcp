@@ -17,6 +17,7 @@ Imports:
     jsonlite,
     mcptools,
     survey,
+    tidyselect,
     utils
 Suggests:
     testthat (>= 3.0.0)

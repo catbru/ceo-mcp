@@ -63,22 +63,26 @@ def prepare(
     keep_declared_missing: bool = False,
 ) -> Prepared:
     weight_var = _resolve_weight(ds, weight)
-    df = ds.df
-    n_total = len(df)
+    resolved_filters: dict[str, list[Any]] = {}
+    for name, codes in (filters or {}).items():
+        resolved_filters[_require(ds, name, "filter")] = codes if isinstance(codes, (list, tuple)) else [codes]
+    resolved_excludes: dict[str, list[Any]] = {}
+    for name, codes in (exclude_codes or {}).items():
+        resolved_excludes[_require(ds, name, "exclude_codes")] = codes if isinstance(codes, (list, tuple)) else [codes]
+
+    # Read only the columns this analysis needs.
+    df = ds.frame([*variables, *resolved_filters, *resolved_excludes, *([weight_var] if weight_var else [])])
     mask = pd.Series(True, index=df.index)
     method: dict[str, Any] = {
-        "reo": ds.reo,
+        **({"dataset": ds.reo, "merged_file": True} if ds.merged else {"reo": ds.reo}),
         "study": ds.title,
         "file": ds.file.url,
         "weight": weight_var or "none (unweighted)",
-        "rows_in_file": n_total,
+        "rows_in_file": ds.n_rows,
     }
 
     applied_filters = []
-    for name, codes in (filters or {}).items():
-        var = _require(ds, name, "filter")
-        if not isinstance(codes, (list, tuple)):
-            codes = [codes]
+    for var, codes in resolved_filters.items():
         mask &= df[var].isin(codes)
         labels = ds.labels_for(var)
         applied_filters.append(
@@ -88,11 +92,6 @@ def prepare(
     if applied_filters:
         method["filters"] = applied_filters
         method["rows_after_filters"] = int(mask.sum())
-
-    resolved_excludes: dict[str, list[Any]] = {}
-    for name, codes in (exclude_codes or {}).items():
-        var = _require(ds, name, "exclude_codes")
-        resolved_excludes[var] = codes if isinstance(codes, (list, tuple)) else [codes]
 
     exclusions = []
     for var in variables:
@@ -155,6 +154,13 @@ def prepare(
     method["base_weighted"] = round(float(w.sum()), 2)
     if weight_var:
         method["note"] = "Percentages are weighted; bases are reported unweighted and weighted."
+    design = ds.design_variables()
+    if design:
+        method["design_variables_in_file"] = design
+        method["design_note"] = (
+            "The file has sampling design variables. Tests and standard errors here ignore them; "
+            "the ceo_svy_* tools of the ceo-stats server use them."
+        )
     return Prepared(data=data, weight=w, weight_var=weight_var, method=method)
 
 
@@ -343,7 +349,7 @@ def _wstats(x: pd.Series, w: pd.Series) -> dict[str, Any]:
 
 def summarize(ds: Dataset, variable: str, by: str | None = None, **kw: Any) -> dict[str, Any]:
     var = _require(ds, variable, "summary")
-    if not pd.api.types.is_numeric_dtype(ds.df[var]):
+    if not pd.api.types.is_numeric_dtype(ds.column(var)):
         raise AnalysisError(f"Variable '{var}' is not numeric.")
     gvar = _require(ds, by, "grouping") if by else None
     vars_ = [var] + ([gvar] if gvar else [])
@@ -370,5 +376,59 @@ def summarize(ds: Dataset, variable: str, by: str | None = None, **kw: Any) -> d
     p.method["standard_errors"] = (
         "se_approx uses the Kish effective sample size and ignores stratification and clustering."
     )
+    out["method"] = p.method
+    return out
+
+
+# Merged files identify each wave by its REO number; these variables, when
+# present, describe the wave.
+WAVE_VARIABLE = "REO"
+WAVE_INFO = ("BOP_NUM", "ANY", "MES")
+
+
+def trend(ds: Dataset, variable: str, wave: str | None = None, **kw: Any) -> dict[str, Any]:
+    """Weighted distribution of one variable in each wave of a merged file."""
+    var = _require(ds, variable, "row")
+    wvar = _require(ds, wave, "wave") if wave else ds.resolve(WAVE_VARIABLE)
+    if wvar is None:
+        raise AnalysisError(
+            "BLOCKED: this file has no wave variable (REO). ceo_trend works on merged datasets "
+            "(see ceo_list_merged_datasets); pass wave to use another variable."
+        )
+    if wvar == var:
+        raise AnalysisError("The variable and the wave variable must be different.")
+    p = prepare(ds, [var, wvar], **kw)
+    info_vars = [v for v in (ds.resolve(x) for x in WAVE_INFO) if v and v != wvar]
+    info = ds.frame(info_vars).loc[p.data.index] if info_vars else None
+    s = p.data[var].map(format_code)
+    g = p.data[wvar].map(format_code)
+    codes = _sorted_codes(list(s.unique()), ds, var)
+
+    waves = []
+    present = sorted(format_code(w) for w in g.unique())
+    for wcode in present:
+        idx = g == wcode
+        wsum = p.weight[idx].groupby(s[idx]).sum()
+        total = float(wsum.sum())
+        row: dict[str, Any] = {"wave": wcode}
+        for v in info_vars:
+            values = info.loc[idx, v].dropna()
+            if not values.empty:
+                row[v.lower()] = format_code(values.mode().iloc[0])
+        row["n_unweighted"] = int(idx.sum())
+        row["n_weighted"] = round(float(p.weight[idx].sum()), 2)
+        row["percent"] = [round(100 * float(wsum.get(c, 0.0)) / total, 2) for c in codes]
+        waves.append(row)
+
+    out: dict[str, Any] = {
+        "variable": {"name": var, "label": ds.variable_labels.get(var)},
+        "wave_variable": {"name": wvar, "label": ds.variable_labels.get(wvar)},
+        "categories": [{"code": c, "label": _label(ds, var, c)} for c in codes],
+        "waves": waves,
+    }
+    without = sorted({format_code(w) for w in ds.column(wvar).dropna().unique()} - set(present))
+    if without:
+        out["waves_without_data"] = without
+        out["waves_without_data_note"] = "The question was not asked, or all answers were excluded, in these waves."
     out["method"] = p.method
     return out

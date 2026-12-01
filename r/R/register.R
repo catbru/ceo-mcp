@@ -43,12 +43,35 @@ cache_path <- function(url) {
   file.path(cache_dir(), "files", paste0(digest, "_", name))
 }
 
+# Merged ("acumulades") microdata, outside the register and updated in place.
+# Same identifiers as MERGED_DATASETS in the Python server's config.py.
+MERGED_FILES_BASE <- paste0("https://", DOCUMENTS_HOST, "/ceo/docs/microdades_anonimitzades_")
+MERGED_DATASETS <- c(
+  bop_presencial = "Baròmetre d'Opinió Política, enquestes presencials (acumulat)",
+  bop_telefonica = "Baròmetre d'Opinió Política, enquestes telefòniques (acumulat)",
+  context = "Enquestes de context (acumulat)",
+  vdg_telefonica = "Valoració del Govern, enquestes telefòniques (acumulat)",
+  vdg_presencial = "Valoració del Govern, enquestes presencials (acumulat)",
+  vdg_autoadministrada = "Valoració del Govern, enquestes autoadministrades (acumulat)",
+  debats = "Debats (acumulat)",
+  longitudinal = "Enquesta longitudinal (acumulat)"
+)
+
+merged_id <- function(source) {
+  key <- gsub("[- ]", "_", normalise_text(source))
+  key <- sub("^(acumulat|acumulada|merged)_", "", key)
+  if (key %in% names(MERGED_DATASETS)) key else NULL
+}
+
 normalise_reo <- function(reo) {
   s <- trimws(sub("^REO", "", toupper(trimws(as.character(reo)))))
   s <- sub("^0+", "", s)
   if (!nzchar(s)) s <- "0"
   if (!grepl("^[0-9]+$", s)) {
-    blocked("'%s' is not a valid REO number. Use ceo_search_studies on the ceo server to find studies.", reo)
+    blocked(
+      "'%s' is not a valid REO number or merged dataset. Use ceo_search_studies or ceo_list_merged_datasets on the ceo server.",
+      reo
+    )
   }
   s
 }
@@ -99,13 +122,57 @@ choose_file <- function(files, index = NULL) {
   files[[order(rank)[1]]]
 }
 
-download_file <- function(url) {
+# Version metadata next to each download, in the same format as the Python
+# server, so that either server can tell whether the other's copy is current.
+meta_path <- function(path) paste0(path, ".meta.json")
+
+server_version <- function(url) {
+  headers <- tryCatch(curlGetHeaders(url), error = function(e) NULL)
+  if (is.null(headers) || attr(headers, "status") != 200) {
+    return(NULL)
+  }
+  value <- function(name) {
+    line <- grep(paste0("^", name, ":"), headers, ignore.case = TRUE, value = TRUE)
+    if (length(line)) trimws(sub("^[^:]+:", "", utils::tail(line, 1))) else NULL
+  }
+  list(last_modified = value("last-modified"), content_length = value("content-length"))
+}
+
+write_meta <- function(path, version) {
+  meta <- c(version, list(checked_at = as.numeric(Sys.time())))
+  writeLines(jsonlite::toJSON(meta, auto_unbox = TRUE, null = "null"), meta_path(path), useBytes = TRUE)
+}
+
+# Whether the server holds a newer version of a cached file, asking it at most
+# once every `refresh_after` seconds and keeping the cached copy if it cannot be reached.
+is_stale <- function(url, path, refresh_after) {
+  meta <- tryCatch(jsonlite::fromJSON(meta_path(path)), error = function(e) list())
+  if (as.numeric(Sys.time()) - as.numeric(meta$checked_at %||% 0) < refresh_after) {
+    return(FALSE)
+  }
+  current <- server_version(url)
+  if (is.null(current)) {
+    return(FALSE)
+  }
+  stale <- if (!is.null(meta$last_modified) || !is.null(meta$content_length)) {
+    !identical(current$last_modified, meta$last_modified) || !identical(current$content_length, meta$content_length)
+  } else {
+    !is.null(current$content_length) && as.numeric(current$content_length) != file.size(path)
+  }
+  if (!stale) write_meta(path, current)
+  stale
+}
+
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
+download_file <- function(url, refresh_after = NULL) {
   host <- sub("^https://([^/]+).*$", "\\1", url)
   if (!startsWith(url, "https://") || host != DOCUMENTS_HOST) {
     stop("Refusing to download from an unexpected host: ", host, call. = FALSE)
   }
   path <- cache_path(url)
-  if (file.exists(path) && file.size(path) > 0) {
+  if (file.exists(path) && file.size(path) > 0 &&
+    (is.null(refresh_after) || !is_stale(url, path, refresh_after))) {
     return(path)
   }
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
@@ -118,5 +185,6 @@ download_file <- function(url) {
     stop("Download failed: ", url, call. = FALSE)
   }
   file.rename(tmp, path)
+  write_meta(path, server_version(url) %||% list(last_modified = NULL, content_length = as.character(file.size(path))))
   path
 }

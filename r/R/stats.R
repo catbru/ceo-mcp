@@ -1,13 +1,18 @@
 # Design-based estimates with the survey package.
 #
 # Case selection follows prepare() in the Python server's stats.py, so point
-# estimates and bases match those of ceo_frequencies, ceo_crosstab and
-# ceo_summarize. What R adds is variance estimation: standard errors,
-# confidence intervals and design effects by Taylor linearisation, the
+# estimates and bases match those of ceo_frequencies, ceo_crosstab,
+# ceo_summarize and ceo_trend. What R adds is variance estimation: standard
+# errors, confidence intervals and design effects by Taylor linearisation, the
 # Rao-Scott test for crosstabs and a Wald test for differences in means.
-# Without cluster and strata variables the design is treated as weighted
-# simple random sampling; the register does not publish design variables for
-# most studies, so standard errors are then likely to be too small.
+#
+# The sampling design is used automatically when the file has design variables
+# for every analysed case: census sections as primary sampling units and the
+# political-similarity groups as strata in the face-to-face Baròmetres. In
+# merged files each wave is an independent sample, so clusters and strata are
+# defined within waves. Otherwise the sample is treated as weighted simple
+# random sampling, and standard errors from multistage samples are then likely
+# to be too small.
 
 parse_codes <- function(spec) {
   if (is.null(spec) || length(spec) == 0 || identical(spec, "")) {
@@ -39,38 +44,71 @@ resolve_weight <- function(ds, weight) {
   resolve_var(ds, weight, "weight")
 }
 
+present <- function(x) {
+  if (is.character(x)) !is.na(x) & nzchar(trimws(x)) else !is.na(x)
+}
+
+# A design variable for `rows`: "none" or NULL gives none; a name gives that
+# variable; "auto" takes, row by row, the first candidate present in the file,
+# provided every analysed row has one.
+design_variable <- function(ds, arg, candidates, rows) {
+  if (is.null(arg) || identical(tolower(arg), "none")) {
+    return(NULL)
+  }
+  if (!identical(tolower(arg), "auto")) {
+    var <- resolve_var(ds, arg, "design")
+    x <- codes_of(ds_col(ds, var))
+    if (any(!present(x)[rows])) {
+      blocked("Design variable '%s' is missing for %d analysed cases. Use \"auto\" or \"none\".", var, sum(!present(x)[rows]))
+    }
+    return(list(names = var, values = ifelse(present(x), as.character(x), NA_character_)))
+  }
+  candidates <- intersect(candidates, ds$variables)
+  if (!length(candidates)) {
+    return(NULL)
+  }
+  values <- rep(NA_character_, ds$n_rows)
+  used <- character()
+  for (var in candidates) {
+    x <- codes_of(ds_col(ds, var))
+    fill <- is.na(values) & present(x)
+    if (any(fill & rows)) used <- c(used, var)
+    values[fill] <- as.character(x[fill])
+  }
+  if (any(is.na(values[rows]))) {
+    return(structure(list(), missing = sum(is.na(values[rows])), names_tried = candidates))
+  }
+  list(names = used, values = values)
+}
+
 prepare <- function(ds, variables, weight = "auto", filters = NULL, drop_dk_na = FALSE,
                     exclude_codes = NULL, keep_declared_missing = FALSE,
-                    cluster = NULL, strata = NULL) {
-  df <- ds$data
+                    cluster = "auto", strata = "auto", population = NULL) {
   weight_var <- resolve_weight(ds, weight)
-  mask <- rep(TRUE, nrow(df))
-  method <- list(
-    reo = ds$reo,
-    study = ds$title,
-    file = ds$url,
-    weight = if (is.null(weight_var)) "none (unweighted)" else weight_var,
-    rows_in_file = nrow(df)
+  filters <- parse_codes(filters)
+  names(filters) <- vapply(names(filters), function(n) resolve_var(ds, n, "filter"), character(1))
+  excludes <- parse_codes(exclude_codes)
+  names(excludes) <- vapply(names(excludes), function(n) resolve_var(ds, n, "exclude_codes"), character(1))
+  df <- ds_frame(ds, c(variables, names(filters), names(excludes), weight_var))
+
+  mask <- rep(TRUE, ds$n_rows)
+  method <- c(
+    if (isTRUE(ds$merged)) list(dataset = ds$reo, merged_file = TRUE) else list(reo = ds$reo),
+    list(study = ds$title, file = ds$url, weight = if (is.null(weight_var)) "none (unweighted)" else weight_var,
+         rows_in_file = ds$n_rows)
   )
 
   applied <- list()
-  filters <- parse_codes(filters)
-  for (name in names(filters)) {
-    var <- resolve_var(ds, name, "filter")
-    codes <- filters[[name]]
+  for (var in names(filters)) {
+    codes <- filters[[var]]
     mask <- mask & codes_of(df[[var]]) %in% codes
-    labels <- value_labels(df[[var]])
-    applied[[length(applied) + 1]] <- list(
-      variable = var, keep_codes = codes, labels = unname(labels[format_code(codes)])
-    )
+    labels <- value_labels(ds, var)
+    applied[[length(applied) + 1]] <- list(variable = var, keep_codes = codes, labels = unname(labels[format_code(codes)]))
   }
   if (length(applied)) {
     method$filters <- applied
     method$rows_after_filters <- sum(mask)
   }
-
-  excludes <- parse_codes(exclude_codes)
-  names(excludes) <- vapply(names(excludes), function(n) resolve_var(ds, n, "exclude_codes"), character(1))
 
   exclusions <- list()
   add_exclusion <- function(hit, ...) {
@@ -79,14 +117,13 @@ prepare <- function(ds, variables, weight = "auto", filters = NULL, drop_dk_na =
     mask <<- mask & !hit
   }
   for (var in variables) {
-    x <- df[[var]]
-    v <- codes_of(x)
+    v <- codes_of(df[[var]])
     add_exclusion(is.na(v), variable = var, reason = "system missing")
     if (!keep_declared_missing) {
-      add_exclusion(is_declared_missing(x), variable = var, reason = "declared missing in SPSS file")
+      add_exclusion(is_declared_missing(ds, var, v), variable = var, reason = "declared missing in SPSS file")
     }
     if (drop_dk_na) {
-      labels <- value_labels(x)
+      labels <- value_labels(ds, var)
       dk <- labels[is_dk_na_label(labels)]
       if (length(dk)) {
         add_exclusion(v %in% as.numeric(names(dk)),
@@ -103,7 +140,7 @@ prepare <- function(ds, variables, weight = "auto", filters = NULL, drop_dk_na =
   method$dk_na_dropped <- drop_dk_na
   method$declared_missing_kept <- keep_declared_missing
 
-  w <- if (is.null(weight_var)) rep(1, nrow(df)) else codes_of(df[[weight_var]])
+  w <- if (is.null(weight_var)) rep(1, ds$n_rows) else codes_of(df[[weight_var]])
   bad <- is.na(w) | w < 0
   if (any(mask & bad)) method$rows_with_invalid_weight_dropped <- sum(mask & bad)
   mask <- mask & !bad
@@ -111,20 +148,30 @@ prepare <- function(ds, variables, weight = "auto", filters = NULL, drop_dk_na =
     stop("No cases remain after filters and exclusions.", call. = FALSE)
   }
 
-  design_vars <- unique(c(variables, cluster, strata))
-  design_vars <- vapply(design_vars, function(v) resolve_var(ds, v, "design"), character(1))
-  data <- data.frame(lapply(df[unname(design_vars)], codes_of), check.names = FALSE)
+  # The population is the sample the analysed cases were drawn from: the whole
+  # file, or one wave of a merged file. The design is built on it and then
+  # restricted to the analysed cases, so subgroup errors are domain estimates.
+  frame <- !bad & (if (is.null(population)) TRUE else population)
+  clusters <- design_variable(ds, cluster, CLUSTER_VARIABLES, mask)
+  stratas <- design_variable(ds, strata, STRATA_VARIABLES, mask)
+  if (!is.null(clusters$values)) frame <- frame & !is.na(clusters$values)
+  if (!is.null(stratas$values)) frame <- frame & !is.na(stratas$values)
+  within_wave <- function(values) {
+    if (isTRUE(ds$merged) && "REO" %in% ds$variables) paste(codes_of(ds_col(ds, "REO")), values) else values
+  }
+
+  data <- as.data.frame(lapply(df[variables], codes_of), col.names = variables, check.names = FALSE)
   data$.w <- w
   data$.keep <- mask
-  data <- data[!bad, , drop = FALSE]
+  data$.cluster <- if (!is.null(clusters$values)) within_wave(clusters$values)
+  data$.strata <- if (!is.null(stratas$values)) within_wave(stratas$values)
+  data <- data[frame, , drop = FALSE]
 
-  # The design is built on every case with a valid weight and then restricted
-  # to the analysed cases, so that subgroup standard errors are domain estimates.
   old <- options(survey.lonely.psu = "adjust")
   on.exit(options(old))
   design <- survey::svydesign(
-    ids = if (is.null(cluster)) ~1 else stats::reformulate(design_vars[[cluster]]),
-    strata = if (is.null(strata)) NULL else stats::reformulate(design_vars[[strata]]),
+    ids = if (is.null(clusters$values)) ~1 else ~.cluster,
+    strata = if (is.null(stratas$values)) NULL else ~.strata,
     weights = ~.w, data = data, nest = TRUE
   )
   design <- subset(design, .keep)
@@ -132,25 +179,35 @@ prepare <- function(ds, variables, weight = "auto", filters = NULL, drop_dk_na =
   kept <- data[data$.keep, , drop = FALSE]
   method$base_unweighted <- nrow(kept)
   method$base_weighted <- round(sum(kept$.w), 2)
-  method$design <- if (is.null(cluster) && is.null(strata)) {
-    "weights only: no cluster or strata variables, treated as weighted simple random sampling"
-  } else {
-    paste0("clusters: ", if (is.null(cluster)) "none" else cluster, "; strata: ", if (is.null(strata)) "none" else strata)
-  }
+  method$design <- describe_design(clusters, stratas, ds)
   method$variance <- paste0("Taylor linearisation (R survey ", utils::packageVersion("survey"), ")")
   list(data = kept, design = design, weight_var = weight_var, method = method)
 }
 
+describe_design <- function(clusters, stratas, ds) {
+  if (is.null(clusters$values) && is.null(stratas$values)) {
+    missing <- c(attr(clusters, "missing"), attr(stratas, "missing"))
+    note <- if (length(missing)) paste0(" (design variables missing for ", max(missing), " analysed cases)") else ""
+    return(paste0("weights only, treated as weighted simple random sampling", note))
+  }
+  parts <- c(
+    if (!is.null(clusters$values)) paste0("clusters: ", paste(clusters$names, collapse = " / ")),
+    if (!is.null(stratas$values)) paste0("strata: ", paste(stratas$names, collapse = " / ")),
+    if (isTRUE(ds$merged) && "REO" %in% ds$variables) "within each wave (REO)"
+  )
+  paste(parts, collapse = "; ")
+}
+
 numeric_var <- function(ds, name, role) {
   var <- resolve_var(ds, name, role)
-  if (!is.numeric(codes_of(ds$data[[var]]))) {
+  if (!is_numeric_var(ds, var)) {
     blocked("Variable '%s' is a text variable and cannot be analysed.", var)
   }
   var
 }
 
 # Design effect relative to simple random sampling of the same number of cases.
-# survey's own deff is infinite on domains of a subsetted weights-only design.
+# survey's own deff is infinite on domains of a subsetted design.
 design_effect <- function(se, x, w) {
   mean <- sum(w * x) / sum(w)
   var_srs <- sum(w * (x - mean)^2) / sum(w) / length(x)
@@ -182,7 +239,7 @@ proportion <- function(design, var, code, level) {
 svy_frequencies <- function(ds, variable, conf_level = 0.95, ...) {
   var <- numeric_var(ds, variable, "row")
   p <- prepare(ds, var, ...)
-  labels <- value_labels(ds$data[[var]])
+  labels <- value_labels(ds, var)
   v <- p$data[[var]]
   rows <- lapply(sorted_codes(v, labels), function(code) {
     c(
@@ -192,11 +249,7 @@ svy_frequencies <- function(ds, variable, conf_level = 0.95, ...) {
     )
   })
   p$method$confidence_level <- conf_level
-  list(
-    variable = list(name = var, label = variable_label(ds$data[[var]])),
-    rows = rows,
-    method = p$method
-  )
+  list(variable = list(name = var, label = variable_label(ds, var)), rows = rows, method = p$method)
 }
 
 #' Weighted crosstab with design-based percentages and the Rao-Scott test.
@@ -208,8 +261,8 @@ svy_crosstab <- function(ds, row, column, percent = c("column", "row", "total"),
     blocked("Row and column variables must be different.")
   }
   p <- prepare(ds, c(rvar, cvar), ...)
-  rlabels <- value_labels(ds$data[[rvar]])
-  clabels <- value_labels(ds$data[[cvar]])
+  rlabels <- value_labels(ds, rvar)
+  clabels <- value_labels(ds, cvar)
   rv <- p$data[[rvar]]
   cv <- p$data[[cvar]]
   rcodes <- sorted_codes(rv, rlabels)
@@ -238,8 +291,8 @@ svy_crosstab <- function(ds, row, column, percent = c("column", "row", "total"),
   })
 
   out <- list(
-    row_variable = list(name = rvar, label = variable_label(ds$data[[rvar]])),
-    column_variable = list(name = cvar, label = variable_label(ds$data[[cvar]])),
+    row_variable = list(name = rvar, label = variable_label(ds, rvar)),
+    column_variable = list(name = cvar, label = variable_label(ds, cvar)),
     percentages = percent,
     columns = columns,
     rows = rows
@@ -286,13 +339,13 @@ svy_mean <- function(ds, variable, by = NULL, conf_level = 0.95, drop_dk_na = TR
     )
   }
   out <- list(
-    variable = list(name = var, label = variable_label(ds$data[[var]])),
+    variable = list(name = var, label = variable_label(ds, var)),
     overall = summarise(p$design, rep(TRUE, nrow(p$data)))
   )
   if (!is.null(gvar)) {
-    glabels <- value_labels(ds$data[[gvar]])
+    glabels <- value_labels(ds, gvar)
     g <- p$data[[gvar]]
-    out$by <- list(name = gvar, label = variable_label(ds$data[[gvar]]))
+    out$by <- list(name = gvar, label = variable_label(ds, gvar))
     out$groups <- lapply(sorted_codes(g, glabels), function(code) {
       c(list(code = code, label = unname(glabels[format_code(code)])),
         summarise(subset(p$design, get(gvar) == code), g == code))
@@ -309,7 +362,7 @@ svy_mean <- function(ds, variable, by = NULL, conf_level = 0.95, drop_dk_na = TR
       )
     }
   }
-  if (length(attr(ds$data[[var]], "labels", exact = TRUE))) {
+  if (length(attr(ds$meta[[var]], "labels", exact = TRUE))) {
     out$warning <- paste(
       "This variable has value labels. Check that codes such as 'no ho sap' or 'no contesta'",
       "are excluded (drop_dk_na=true or exclude_codes) before interpreting means."
@@ -317,5 +370,75 @@ svy_mean <- function(ds, variable, by = NULL, conf_level = 0.95, drop_dk_na = TR
   }
   p$method$confidence_level <- conf_level
   out$method <- p$method
+  out
+}
+
+WAVE_INFO <- c("BOP_NUM", "ANY", "MES")
+
+#' Distribution of one variable in each wave of a merged file, with confidence intervals.
+svy_trend <- function(ds, variable, wave = NULL, conf_level = 0.95, filters = NULL, ...) {
+  var <- numeric_var(ds, variable, "row")
+  wvar <- if (!is.null(wave)) resolve_var(ds, wave, "wave") else if ("REO" %in% ds$variables) "REO"
+  if (is.null(wvar)) {
+    blocked("This file has no wave variable (REO). ceo_svy_trend works on merged datasets; pass wave to use another variable.")
+  }
+  # Every wave is its own sample: each is estimated with its own design.
+  waves_all <- codes_of(ds_col(ds, wvar))
+  user_filters <- parse_codes(filters)
+  labels <- value_labels(ds, var)
+  info_vars <- intersect(setdiff(WAVE_INFO, wvar), ds$variables)
+  info <- ds_frame(ds, info_vars)
+  results <- list()
+  without <- c()
+  for (w in sort(unique(waves_all[!is.na(waves_all)]))) {
+    wave_filter <- c(user_filters, stats::setNames(list(w), wvar))
+    res <- tryCatch(
+      svy_frequencies(ds, var, conf_level = conf_level, filters = wave_filter, population = waves_all %in% w, ...),
+      error = function(e) if (grepl("No cases remain", conditionMessage(e))) NULL else stop(e)
+    )
+    if (is.null(res)) {
+      without <- c(without, w)
+      next
+    }
+    results[[length(results) + 1]] <- list(wave = w, res = res)
+  }
+  if (!length(results)) {
+    stop("No cases remain after filters and exclusions in any wave.", call. = FALSE)
+  }
+  codes <- sorted_codes(unlist(lapply(results, function(r) vapply(r$res$rows, `[[`, numeric(1), "code"))), labels)
+  waves <- lapply(results, function(r) {
+    rows <- stats::setNames(r$res$rows, vapply(r$res$rows, function(x) format_code(x$code), character(1)))
+    pick <- function(field) unname(vapply(format_code(codes), function(c) rows[[c]][[field]] %||% 0, numeric(1)))
+    in_wave <- waves_all %in% r$wave
+    meta <- lapply(info, function(x) {
+      v <- codes_of(x)[in_wave]
+      v <- v[!is.na(v)]
+      if (length(v)) as.numeric(names(which.max(table(v)))) else NULL
+    })
+    names(meta) <- tolower(names(meta))
+    c(
+      list(wave = r$wave), Filter(Negate(is.null), meta),
+      list(
+        n_unweighted = r$res$method$base_unweighted,
+        n_weighted = r$res$method$base_weighted,
+        percent = pick("percent"), ci_low = pick("ci_low"), ci_high = pick("ci_high"),
+        design = r$res$method$design
+      )
+    )
+  })
+  method <- results[[length(results)]]$res$method
+  method[c("base_unweighted", "base_weighted", "filters", "rows_after_filters", "excluded", "design")] <- NULL
+  method$per_wave <- "Each wave is estimated separately with its own design; bases and design are given per wave."
+  out <- list(
+    variable = list(name = var, label = variable_label(ds, var)),
+    wave_variable = list(name = wvar, label = variable_label(ds, wvar)),
+    categories = lapply(codes, function(c) list(code = c, label = unname(labels[format_code(c)]))),
+    waves = waves
+  )
+  if (length(without)) {
+    out$waves_without_data <- without
+    out$waves_without_data_note <- "The question was not asked, or all answers were excluded, in these waves."
+  }
+  out$method <- method
   out
 }

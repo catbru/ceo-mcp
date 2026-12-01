@@ -15,7 +15,7 @@ import respx
 import httpx
 
 from ceo_mcp.client import CEOClient
-from ceo_mcp.config import REGISTRY_RESOURCE_URL, Settings
+from ceo_mcp.config import MERGED_FILES_BASE, REGISTRY_RESOURCE_URL, Settings
 from ceo_mcp.state import State
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -93,13 +93,55 @@ def sav_bytes(tmp_path_factory) -> bytes:
     return path.read_bytes()
 
 
+def make_merged() -> pd.DataFrame:
+    """Three waves; the opinion question was not asked in the second one."""
+    rng = np.random.default_rng(7)
+    n = 300
+    reo = np.repeat([1001.0, 1002.0, 1003.0], n // 3)
+    p29 = rng.choice([1.0, 2.0, 98.0], n, p=[0.45, 0.45, 0.1])
+    p29[reo == 1002.0] = np.nan
+    return pd.DataFrame(
+        {
+            "PONDERA": rng.uniform(0.5, 1.5, n).round(4),
+            "REO": reo,
+            "ANY": np.repeat([2024.0, 2025.0, 2026.0], n // 3),
+            "MES": np.repeat([3.0, 7.0, 11.0], n // 3),
+            "SEXE": rng.choice([1.0, 2.0], n),
+            "P29": p29,
+            "SECCIO_TEORICA": rng.choice(["0801901001", "0801901002", "1707901001", "4314801001"], n),
+            "CLUSTER_24": rng.choice([1.0, 2.0], n),
+        }
+    )
+
+
+@pytest.fixture(scope="session")
+def merged_bytes(tmp_path_factory) -> bytes:
+    path = tmp_path_factory.mktemp("merged") / "merged.sav"
+    pyreadstat.write_sav(
+        make_merged(),
+        str(path),
+        column_labels={"REO": "Número REO", "P29": "Vol que Catalunya esdevingui un Estat independent?"},
+        variable_value_labels={
+            "SEXE": {1.0: "Home", 2.0: "Dona"},
+            "P29": {1.0: "Sí", 2.0: "No", 98.0: "No ho sap"},
+        },
+    )
+    return path.read_bytes()
+
+
+@pytest.fixture
+def merged_version() -> dict:
+    """What the mocked server reports for the merged file; tests change it to publish a new version."""
+    return {"last-modified": "Wed, 10 Dec 2025 10:00:00 GMT", "downloads": 0}
+
+
 @pytest.fixture(scope="session")
 def records() -> list[dict]:
     return json.loads((FIXTURES / "records.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
-def mock_http(records, sav_bytes):
+def mock_http(records, sav_bytes, merged_bytes, merged_version):
     pdf = make_pdf(
         [
             "Barometre d'Opinio Politica. Questionari.",
@@ -130,6 +172,17 @@ def mock_http(records, sav_bytes):
             return_value=httpx.Response(200, content=sav_bytes)
         )
         router.get(DOCS + "REO9999_questionari.pdf").mock(return_value=httpx.Response(200, content=pdf))
+
+        def merged_headers() -> dict:
+            return {"last-modified": merged_version["last-modified"], "content-length": str(len(merged_bytes))}
+
+        def merged_get(request: httpx.Request) -> httpx.Response:
+            merged_version["downloads"] += 1
+            return httpx.Response(200, content=merged_bytes, headers=merged_headers())
+
+        merged_url = MERGED_FILES_BASE + "bop_presencial.sav"
+        router.get(merged_url).mock(side_effect=merged_get)
+        router.head(merged_url).mock(side_effect=lambda request: httpx.Response(200, headers=merged_headers()))
         router.get(url__startswith=DOCS).mock(return_value=httpx.Response(404))
         yield router
 

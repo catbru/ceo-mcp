@@ -12,11 +12,11 @@ from mcp.types import ToolAnnotations
 
 from . import stats
 from .client import CEOClientError, soql_literal
-from .config import REGISTRY_PUBLIC_URL
+from .config import MERGED_DATASETS, MERGED_PAGE_URL, REGISTRY_PUBLIC_URL
 from .documents import read_pages, search_pages
 from .microdata import normalise
 from .models import Study
-from .state import Blocked, State
+from .state import Blocked, State, merged_files
 
 INSTRUCTIONS = """\
 Access to the Registre d'Estudis d'Opinió (REO) of the Centre d'Estudis d'Opinió
@@ -31,7 +31,12 @@ Recommended workflow:
    ceo_describe_variables to see codes, value labels and declared missing values.
 4. ceo_frequencies, ceo_crosstab or ceo_summarize for weighted estimates.
 
-Always report the REO number, the weight used and the base (n) with any figure,
+Merged datasets hold several waves of a series in one file (e.g. every
+face-to-face Baròmetre since 2014). ceo_list_merged_datasets lists them; their
+identifier (e.g. "bop_presencial") replaces the REO number in the microdata
+tools, and ceo_trend gives the distribution of a variable in each wave.
+
+Always report the REO number (or merged dataset), the weight used and the base (n) with any figure,
 taken from the 'method' block of the result. Labels are in Catalan, as published.
 Variable names and codes differ across waves: check them in each study rather
 than assuming they carry over.
@@ -288,7 +293,7 @@ def create_server(state: State | None = None) -> MCPServer:
         once helps find the equivalent item across waves (names often differ).
 
         Args:
-            reos: REO numbers (up to 10).
+            reos: REO numbers or merged dataset ids (up to 10).
             search: Words that must all appear in the variable name or label
                 (accent- and case-insensitive), e.g. "independencia" or "sentiment pertinença".
             include_value_labels: Also search within value labels.
@@ -306,9 +311,10 @@ def create_server(state: State | None = None) -> MCPServer:
                 "reo": ds.reo,
                 "title": ds.title,
                 "file": ds.file.url,
-                "n_rows": len(ds.df),
-                "n_variables": ds.df.shape[1],
+                "n_rows": ds.n_rows,
+                "n_variables": len(ds.variables),
                 "detected_weight": ds.detect_weight(),
+                **({"design_variables": dv} if (dv := ds.design_variables()) else {}),
                 "matches": len(found),
                 "variables": found[: max(1, int(limit))],
             }
@@ -337,7 +343,7 @@ def create_server(state: State | None = None) -> MCPServer:
         "no contesta" type categories.
 
         Args:
-            reo: REO number.
+            reo: REO number, or a merged dataset id such as "bop_presencial".
             variables: Variable names, as returned by ceo_list_variables.
             file_index: Microdata file (1-5), if the study has several.
         """
@@ -379,7 +385,7 @@ def create_server(state: State | None = None) -> MCPServer:
         weight and base (n) from the 'method' block with any figure.
 
         Args:
-            reo: REO number.
+            reo: REO number, or a merged dataset id such as "bop_presencial".
             weight: "auto" (detect the weight variable, e.g. PONDERA), "none" for unweighted,
                 or a variable name.
             filters: Keep only cases with these codes, e.g. {"SEXE": [2], "EDAT_GR": [1, 2]}.
@@ -414,7 +420,7 @@ def create_server(state: State | None = None) -> MCPServer:
         Report the REO number, weight and base (n) from the 'method' block with any figure.
 
         Args:
-            reo: REO number.
+            reo: REO number, or a merged dataset id such as "bop_presencial".
             weight: "auto" (detect the weight variable, e.g. PONDERA), "none" for unweighted,
                 or a variable name.
             filters: Keep only cases with these codes, e.g. {"SEXE": [2], "EDAT_GR": [1, 2]}.
@@ -451,7 +457,7 @@ def create_server(state: State | None = None) -> MCPServer:
         weight and base (n) from the 'method' block with any figure.
 
         Args:
-            reo: REO number.
+            reo: REO number, or a merged dataset id such as "bop_presencial".
             weight: "auto" (detect the weight variable, e.g. PONDERA), "none" for unweighted,
                 or a variable name.
             filters: Keep only cases with these codes, e.g. {"SEXE": [2], "EDAT_GR": [1, 2]}.
@@ -467,6 +473,68 @@ def create_server(state: State | None = None) -> MCPServer:
             weight=weight, filters=filters, drop_dk_na=drop_dk_na,
             exclude_codes=exclude_codes, keep_declared_missing=keep_declared_missing,
         )
+
+    @mcp.tool(annotations=READ_ONLY)
+    @_guard
+    async def ceo_trend(
+        reo: str,
+        variable: str,
+        wave: str | None = None,
+        weight: str = "auto",
+        filters: dict[str, list[float]] | None = None,
+        drop_dk_na: bool = False,
+        exclude_codes: dict[str, list[float]] | None = None,
+        keep_declared_missing: bool = False,
+        file_index: int | None = None,
+    ) -> dict[str, Any]:
+        """Weighted distribution of one variable in each wave of a merged dataset: for
+        every wave, its REO number, year and month, base and percentages. Waves in the
+        file where the question was not asked are listed separately. Check that question
+        wording and codes did not change across waves before reading the series as a trend.
+        Report the dataset, weight and bases from the 'method' block with any figure.
+
+        Args:
+            reo: Merged dataset id, e.g. "bop_presencial" (see ceo_list_merged_datasets).
+            variable: Variable name.
+            wave: Variable identifying waves; default REO.
+            weight: "auto" (detect the weight variable, e.g. PONDERA), "none" for unweighted,
+                or a variable name.
+            filters: Keep only cases with these codes, e.g. {"SEXE": [2], "ANY": [2024, 2025]}.
+            drop_dk_na: Exclude categories labelled as "no ho sap" / "no contesta".
+            exclude_codes: Further codes to exclude per variable, e.g. {"P29": [98, 99]}.
+            keep_declared_missing: Keep values declared missing in the SPSS file.
+            file_index: Microdata file, if the dataset has several.
+        """
+        return await _run(
+            reo, file_index, stats.trend, variable, wave,
+            weight=weight, filters=filters, drop_dk_na=drop_dk_na,
+            exclude_codes=exclude_codes, keep_declared_missing=keep_declared_missing,
+        )
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def ceo_list_merged_datasets() -> dict[str, Any]:
+        """Merged CEO microdata files, each holding several waves of a series (e.g. every
+        face-to-face Baròmetre since 2014). They are not in the register: use the id in
+        place of a REO number in ceo_list_variables, ceo_describe_variables, ceo_frequencies,
+        ceo_crosstab, ceo_summarize and ceo_trend. Each record keeps the REO number of its
+        wave in the variable REO. Files are downloaded on first use (the face-to-face
+        Baròmetre is about 250 MB) and checked daily for new versions.
+        """
+        datasets = []
+        for mid, info in MERGED_DATASETS.items():
+            sav = merged_files(mid)[0]
+            path = state.client._cache_path(sav.url)
+            datasets.append(
+                {
+                    "id": mid,
+                    "title": info["title"],
+                    "coverage": info["coverage"],
+                    "url": sav.url,
+                    "downloaded": path.exists(),
+                    **({"size_mb": round(path.stat().st_size / 2**20, 1)} if path.exists() else {}),
+                }
+            )
+        return {"datasets": datasets, "source": MERGED_PAGE_URL}
 
     @mcp.tool(annotations=READ_ONLY)
     async def ceo_loaded_datasets() -> dict[str, Any]:
