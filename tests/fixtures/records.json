@@ -1,0 +1,131 @@
+[
+ {
+  "reo": "700",
+  "colleccio_estudi": "Resta d'estudis de la Generalitat",
+  "t_tol_estudi": "Índex de satisfacció del client ISC 2011",
+  "metodologia_enquesta": "quantitativa",
+  "m_tode_de_recollida_de_dades": "presencial",
+  "objectius": "Indicador de la qualitat del servei. Conèixer la satisfacció i la importància dels aspectes del servei. Punts d'actuació.",
+  "mbit_territorial": "Catalunya",
+  "cost": "12250",
+  "promotors_estudi": "Departament de Territori i Sostenibilitat - Ferrocarrils de la Generalitat de Catalunya (FGC)",
+  "executors_estudi": "Opinòmetre S.L.",
+  "tipus_estudi_segons_promotor": "Cap vinculació del CEO",
+  "data_de_treball_de_camp": "tardor 2011",
+  "dia_inici_treball_de_camp": "2011-09-22T00:00:00.000",
+  "dia_final_treball_de_camp": "2011-12-21T00:00:00.000",
+  "univers": "Població general. Clients de FGC",
+  "mostra": "1000. 500 per línia",
+  "mostra_estudis_quantitatius": "1000",
+  "error_mostral": "NA",
+  "resum": "Indicador de la qualitat del servei.",
+  "any_d_entrada_al_reo": "2012",
+  "data_d_alta_al_reo": "2012-07-30T00:00:00.000",
+  "descriptors": "Transports públics",
+  "fitxa_tecnica": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0700_fitxa_tecnica.pdf"
+  },
+  "questionari_1": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0700_questionari.pdf"
+  },
+  "taules_estadistiques_1": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0700_taules_estadistiques.pdf"
+  }
+ },
+ {
+  "reo": "50",
+  "colleccio_estudi": "Resta d'estudis de la Generalitat",
+  "t_tol_estudi": "Enquesta sobre la Gent Gran i els Consumidors. PULSÍMETRE. Juny - juliol 1999",
+  "metodologia_enquesta": "quantitativa",
+  "m_tode_de_recollida_de_dades": "telèfon",
+  "objectius": "Cerca de continguts d'interès per als consumidors.",
+  "mbit_territorial": "Catalunya",
+  "cost": "493000",
+  "promotors_estudi": "Departament d'Indústria, Comerç i Turisme - Institut Català del Consum",
+  "executors_estudi": "Departament d'Indústria, Comerç i Turisme - Institut Català del Consum",
+  "tipus_estudi_segons_promotor": "Cap vinculació del CEO",
+  "data_de_treball_de_camp": "NA",
+  "univers": "Població major de 18 anys resident a Catalunya",
+  "mostra": "762",
+  "mostra_estudis_quantitatius": "762",
+  "error_mostral": "Es pot aproximar al +/- 3",
+  "error_mostral_numeric": "3",
+  "resum": "Enquesta que ens permet saber quin nivell d'informació tenim envers la gent gran.",
+  "any_d_entrada_al_reo": "1999",
+  "data_d_alta_al_reo": "1999-06-01T00:00:00.000",
+  "descriptors": "Consum",
+  "fitxa_tecnica": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0050_fitxa_tecnica.pdf"
+  },
+  "questionari_1": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0050_questionari.pdf"
+  },
+  "informe_resultats_1": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0050_informe_de_resultats.pdf"
+  }
+ },
+ {
+  "reo": "709",
+  "colleccio_estudi": "Resta d'estudis de la Generalitat",
+  "t_tol_estudi": "\"Post test de la campanya testimonial de la sensibilització del Servei Català de Trànsit \"Si podem evitar-ho\". 2012\"",
+  "metodologia_enquesta": "mixta",
+  "m_tode_de_recollida_de_dades": "reunió de grup | telèfon",
+  "mbit_territorial": "Catalunya",
+  "cost": "8200",
+  "promotors_estudi": "Departament d'Interior  - Servei Català del Trànsit (SCT)",
+  "executors_estudi": "Opinòmetre S.L.",
+  "tipus_estudi_segons_promotor": "Cap vinculació del CEO",
+  "data_de_treball_de_camp": "2 a 30 de novembre de 2012",
+  "dia_inici_treball_de_camp": "2012-11-02T00:00:00.000",
+  "dia_final_treball_de_camp": "2012-11-30T00:00:00.000",
+  "univers": "Persones usuàries dels mitjans de comunicació catalans",
+  "mostra": "550 (quantitativa), 2 reunions de grup (qualitativa)",
+  "mostra_estudis_quantitatius": "550",
+  "mostra_estudis_qualitatius": "2",
+  "error_mostral": "Es pot aproximar al +/- 4,2",
+  "error_mostral_numeric": "4.2",
+  "resum": "Avaluació de la campanya de trànsit sobre els conductors i del record de la mateixa.",
+  "any_d_entrada_al_reo": "2012",
+  "data_d_alta_al_reo": "2012-12-14T00:00:00.000",
+  "descriptors": "Seguretat pública",
+  "fitxa_tecnica": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0709_fitxa_tecnica.pdf"
+  },
+  "questionari_1": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0709_questionari.pdf"
+  },
+  "guio_1": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO0709_guio.pdf"
+  }
+ },
+ {
+  "reo": "9999",
+  "colleccio_estudi": "Baròmetres",
+  "t_tol_estudi": "SYNTHETIC TEST STUDY. Baròmetre d'Opinió Política",
+  "metodologia_enquesta": "quantitativa",
+  "m_tode_de_recollida_de_dades": "telèfon | internet",
+  "mbit_territorial": "Catalunya",
+  "promotors_estudi": "Centre d'Estudis d'Opinió",
+  "tipus_estudi_segons_promotor": "Estudi propi del CEO",
+  "dia_inici_treball_de_camp": "2026-03-02T00:00:00.000",
+  "dia_final_treball_de_camp": "2026-03-30T00:00:00.000",
+  "univers": "Població de 18 anys i més amb nacionalitat espanyola resident a Catalunya",
+  "mostra_estudis_quantitatius": "400",
+  "error_mostral_numeric": "4.9",
+  "any_d_entrada_al_reo": "2026",
+  "data_d_alta_al_reo": "2026-04-15T00:00:00.000",
+  "descriptors": "Política",
+  "fitxa_tecnica": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO9999_fitxa_tecnica.pdf"
+  },
+  "questionari_1": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO9999_questionari.pdf"
+  },
+  "microdades_1": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO9999_microdades_anonimitzades.sav"
+  },
+  "microdades_2": {
+   "url": "https://documents.dadesobertes.gencat.cat/ceo/docs/REO9999_microdades_anonimitzades.csv"
+  }
+ }
+]

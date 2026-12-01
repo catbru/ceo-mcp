@@ -1,0 +1,36 @@
+[project]
+name = "ceo-mcp"
+version = "0.1.0"
+description = "MCP server for the Registre d'Estudis d'Opinió (REO) of the Centre d'Estudis d'Opinió: study metadata, documents and weighted analysis of microdata."
+readme = "README.md"
+authors = [{ name = "Jordi Muñoz" }]
+license = "EUPL-1.2"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27",
+    "mcp>=2.0,<3",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pypdf>=5.0",
+    "pyreadstat>=1.2.7",
+]
+
+[project.scripts]
+ceo-mcp = "ceo_mcp.server:main"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "respx>=0.21",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
