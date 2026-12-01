@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -56,24 +57,38 @@ def read_pages(pages: list[str], start_page: int = 1, max_chars: int = 12000) ->
     return result
 
 
+def _normalise_with_offsets(text: str) -> tuple[str, list[int]]:
+    """Normalise like normalise() but keep, for each output character, its offset in ``text``.
+
+    Normalising the whole page at once changes its length whenever a character
+    expands (ligatures, decomposed accents), which would misplace snippets.
+    """
+    chars: list[str] = []
+    offsets: list[int] = []
+    for i, ch in enumerate(text):
+        for c in unicodedata.normalize("NFKD", ch):
+            if not unicodedata.combining(c):
+                chars.append(c.lower())
+                offsets.append(i)
+    return "".join(chars), offsets
+
+
 def search_pages(pages: list[str], query: str, context_chars: int = 400, max_hits: int = 15) -> list[dict[str, Any]]:
-    """Accent- and case-insensitive search returning snippets with page numbers."""
+    """Accent- and case-insensitive search returning snippets, in the original text, with page numbers."""
     needle = normalise(query)
     if not needle:
         return []
     hits: list[dict[str, Any]] = []
     for i, text in enumerate(pages):
-        norm = normalise(text)
-        # normalise() preserves length for Latin text in practice; guard anyway.
-        aligned = len(norm) == len(text)
+        norm, offsets = _normalise_with_offsets(text)
         start = 0
         while len(hits) < max_hits:
             pos = norm.find(needle, start)
             if pos < 0:
                 break
-            src = text if aligned else norm
-            a = max(0, pos - context_chars // 2)
-            b = min(len(src), pos + len(needle) + context_chars // 2)
-            hits.append({"page": i + 1, "snippet": src[a:b].strip()})
+            first, last = offsets[pos], offsets[pos + len(needle) - 1]
+            a = max(0, first - context_chars // 2)
+            b = min(len(text), last + 1 + context_chars // 2)
+            hits.append({"page": i + 1, "snippet": text[a:b].strip()})
             start = pos + len(needle)
     return hits

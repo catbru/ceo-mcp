@@ -1,0 +1,23 @@
+Package: ceostats
+Title: Survey Estimates on CEO Microdata over MCP
+Version: 0.1.0
+Authors@R: person("Jordi", "Muñoz", email = "jordi.munoz@ub.edu", role = c("aut", "cre"))
+Description: Companion to the Python 'ceo-mcp' server. Exposes design-based
+    estimates (proportions, crosstabs, means) on the microdata of the
+    Registre d'Estudis d'Opinió of the Centre d'Estudis d'Opinió as Model
+    Context Protocol tools, using 'haven' to read the files and 'survey' for
+    variance estimation. Shares the download cache of the Python server.
+License: EUPL-1.2
+Encoding: UTF-8
+Depends: R (>= 4.1)
+Imports:
+    digest,
+    ellmer (>= 0.3.0),
+    haven,
+    jsonlite,
+    mcptools,
+    survey,
+    utils
+Suggests:
+    testthat (>= 3.0.0)
+Config/testthat/edition: 3

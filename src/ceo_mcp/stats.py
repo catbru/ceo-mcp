@@ -36,8 +36,10 @@ class Prepared:
 def _require(ds: Dataset, name: str, role: str) -> str:
     resolved = ds.resolve(name)
     if resolved is None:
+        similar = ds.similar_variables(name)
+        hint = f" Similar names: {', '.join(similar)}." if similar else ""
         raise AnalysisError(
-            f"BLOCKED: {role} variable '{name}' does not exist in REO {ds.reo}. "
+            f"BLOCKED: {role} variable '{name}' does not exist in REO {ds.reo}.{hint} "
             "Call ceo_list_variables to find the exact variable name."
         )
     return resolved

@@ -352,6 +352,9 @@ def create_server(state: State | None = None) -> MCPServer:
         res: dict[str, Any] = {"reo": ds.reo, "title": ds.title, "variables": out}
         if missing:
             res["not_found"] = missing
+            suggestions = {v: s for v in missing if (s := ds.similar_variables(v))}
+            if suggestions:
+                res["similar_names"] = suggestions
             res["hint"] = "Use ceo_list_variables with a search term to find the exact names."
         return res
 
@@ -371,7 +374,9 @@ def create_server(state: State | None = None) -> MCPServer:
         keep_declared_missing: bool = False,
         file_index: int | None = None,
     ) -> dict[str, Any]:
-        """Weighted frequency distribution of one variable.
+        """Weighted frequency distribution of one variable. Look up variable names and codes
+        with ceo_list_variables and ceo_describe_variables first, and report the REO number,
+        weight and base (n) from the 'method' block with any figure.
 
         Args:
             reo: REO number.
@@ -406,6 +411,7 @@ def create_server(state: State | None = None) -> MCPServer:
     ) -> dict[str, Any]:
         """Weighted crosstab of two variables, with unweighted and weighted cell counts,
         column bases, and Pearson chi-square / Cramer's V (weights normalised to n).
+        Report the REO number, weight and base (n) from the 'method' block with any figure.
 
         Args:
             reo: REO number.
@@ -441,7 +447,8 @@ def create_server(state: State | None = None) -> MCPServer:
     ) -> dict[str, Any]:
         """Weighted mean, standard deviation and approximate standard error of a numeric
         variable (e.g. a 0-10 scale), optionally by groups of another variable.
-        Don't-know and no-answer codes are excluded by default.
+        Don't-know and no-answer codes are excluded by default. Report the REO number,
+        weight and base (n) from the 'method' block with any figure.
 
         Args:
             reo: REO number.

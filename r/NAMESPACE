@@ -1,0 +1,7 @@
+export(as_ceo_dataset)
+export(ceo_tools)
+export(load_study)
+export(serve)
+export(svy_crosstab)
+export(svy_frequencies)
+export(svy_mean)

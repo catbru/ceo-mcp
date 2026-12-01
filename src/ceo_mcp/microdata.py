@@ -7,6 +7,7 @@ but contain only codes.
 
 from __future__ import annotations
 
+import difflib
 import re
 import unicodedata
 import zipfile
@@ -78,6 +79,13 @@ class Dataset:
             return name
         lowered = {c.lower(): c for c in self.df.columns}
         return lowered.get(name.lower())
+
+    def similar_variables(self, name: str, n: int = 8) -> list[str]:
+        """Variable names close to ``name``, to suggest when a name is not found."""
+        lowered = {c.lower(): c for c in self.df.columns}
+        close = difflib.get_close_matches(name.lower(), list(lowered), n=n, cutoff=0.8)
+        prefix = [k for k in lowered if len(name) >= 3 and k.startswith(name.lower())]
+        return [lowered[k] for k in dict.fromkeys(close + prefix)][:n]
 
     def labels_for(self, var: str) -> dict[Any, str]:
         raw = self.value_labels.get(var) or {}

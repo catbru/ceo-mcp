@@ -139,6 +139,18 @@ async def test_bad_variable_is_blocked(state):
         stats.frequencies(ds, "P999")
     # Case-insensitive resolution works.
     assert stats.frequencies(ds, "p29")["variable"]["name"] == "P29"
+    # Close names are suggested.
+    with pytest.raises(stats.AnalysisError, match="Similar names: PONDERA"):
+        stats.frequencies(ds, "PONDERRA")
+
+
+def test_search_snippets_keep_original_text():
+    # The ligature expands to two characters when normalised; snippets must still
+    # come from the original text, with accents and capitals.
+    pages = ["Pregunta ﬁnal. 36. I, més concretament, vol que Catalunya esdevingui un Estat independent?"]
+    hits = search_pages(pages, "estat independent", context_chars=20)
+    assert len(hits) == 1
+    assert hits[0]["snippet"] == "vingui un Estat independent?"
 
 
 async def test_documents(state):
