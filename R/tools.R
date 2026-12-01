@@ -1,0 +1,375 @@
+# MCP tools.
+#
+# mcptools does not let a server send its own instructions to the client, so
+# the recommended workflow is repeated in the descriptions of the tools that
+# start and end it.
+
+WORKFLOW <- paste(
+  "Workflow: find studies with ceo_search_studies (or merged files with ceo_list_merged_datasets),",
+  "read question wording with ceo_read_document, find variables with ceo_list_variables and their",
+  "codes with ceo_describe_variables, then analyse. Report the REO number or merged dataset,",
+  "weight, base (n), design and confidence level from the 'method' block with any figure.",
+  "Labels are in Catalan, as published; variable names and codes differ across waves."
+)
+
+READ_ONLY <- list(read_only_hint = TRUE, idempotent_hint = TRUE, open_world_hint = TRUE)
+
+# Drop empty fields so that the JSON sent to the client has no nulls or {}.
+compact <- function(x) {
+  if (!is.list(x) || inherits(x, "data.frame")) {
+    return(x)
+  }
+  x <- lapply(x, compact)
+  keep <- !vapply(x, is.null, logical(1))
+  out <- x[keep]
+  if (!is.null(names(x))) names(out) <- names(x)[keep]
+  out
+}
+
+# Turn errors into tool results flagged as errors, so the model can read the
+# BLOCKED message and act on it.
+run_tool <- function(expr) {
+  tryCatch(compact(expr), error = function(e) ellmer::ContentToolResult(error = conditionMessage(e)))
+}
+
+analysis_arguments <- function() {
+  list(
+    reo = ellmer::type_string("REO number, e.g. \"1169\", or a merged dataset id such as \"bop_presencial\"."),
+    weight = ellmer::type_string(
+      "\"auto\" (default: detect the weight variable, e.g. PONDERA), \"none\" for unweighted, or a variable name.",
+      required = FALSE
+    ),
+    filters = ellmer::type_string(
+      "Keep only cases with these codes, written as \"VAR=code,code; VAR2=code\", e.g. \"EDAT_GR=1,2; SEXE=2\" or \"REO=1169\".",
+      required = FALSE
+    ),
+    drop_dk_na = ellmer::type_boolean("Exclude categories labelled as \"no ho sap\" / \"no contesta\".", required = FALSE),
+    exclude_codes = ellmer::type_string(
+      "Further codes to exclude, in the same form as filters, e.g. \"P29=98,99\".",
+      required = FALSE
+    ),
+    keep_declared_missing = ellmer::type_boolean("Keep values declared missing in the SPSS file.", required = FALSE),
+    cluster = ellmer::type_string(
+      paste(
+        "Primary sampling unit variable. \"auto\" (default) uses SECCIO_TEORICA or ID_RUTA when every",
+        "analysed case has one; \"none\" ignores clustering; or a variable name."
+      ),
+      required = FALSE
+    ),
+    strata = ellmer::type_string(
+      "Stratum variable. \"auto\" (default) uses CLUSTER_24 or CLUSTER_21 when every analysed case has one; \"none\"; or a variable name.",
+      required = FALSE
+    ),
+    conf_level = ellmer::type_number("Confidence level for intervals (default 0.95).", required = FALSE),
+    file_index = ellmer::type_integer("Microdata file (1-5) when a study has several; default picks the .sav file.", required = FALSE)
+  )
+}
+
+# ----------------------------------------------------------------- studies
+
+tool_search_studies <- function(query = NULL, collection = NULL, descriptor = NULL, year_from = NULL,
+                                year_to = NULL, methodology = NULL, has_microdata = NULL,
+                                ceo_own_only = FALSE, promoter = NULL, order = "newest",
+                                limit = 20, offset = 0) {
+  run_tool({
+    limit <- max(1, min(as.integer(limit), 100))
+    offset <- max(0, as.integer(offset))
+    base <- build_search_query(query, collection, descriptor, year_from, year_to, methodology, has_microdata, ceo_own_only, promoter)
+    rows <- register_query(c(base, list(
+      `$select` = SEARCH_FIELDS,
+      `$order` = paste0("data_d_alta_al_reo ", if (order == "oldest") "ASC" else "DESC", ", reo"),
+      `$limit` = limit, `$offset` = offset
+    )))
+    count <- register_query(c(base, list(`$select` = "count(reo) AS n")))
+    total <- if (length(count)) as.integer(count[[1]]$n) else NA_integer_
+    studies <- lapply(rows, function(r) summary_row(study_from_record(r)))
+    out <- list(total_matches = total, returned = length(studies), offset = offset, studies = studies, query = base, source = REGISTRY_PUBLIC_URL)
+    if (!is.na(total) && offset + length(studies) < total) out$next_offset <- offset + length(studies)
+    out
+  })
+}
+
+tool_get_study <- function(reos) {
+  run_tool({
+    if (!length(reos)) blocked("Provide at least one REO number.")
+    results <- lapply(utils::head(reos, 20), function(r) tryCatch(get_study(r), error = function(e) e))
+    ok <- !vapply(results, inherits, logical(1), "error")
+    errors <- lapply(which(!ok), function(i) list(reo = reos[[i]], error = conditionMessage(results[[i]])))
+    if (!any(ok)) stop(paste(vapply(errors, `[[`, "", "error"), collapse = "; "), call. = FALSE)
+    studies <- lapply(results[ok], function(s) {
+      s$source <- list(register = "Registre d'Estudis d'Opinió (REO), Centre d'Estudis d'Opinió", dataset_url = REGISTRY_PUBLIC_URL, reo = s$reo)
+      s
+    })
+    if (length(errors)) list(studies = studies, errors = errors) else list(studies = studies)
+  })
+}
+
+tool_read_document <- function(reo, document = "questionari_1", search = NULL, start_page = 1, max_chars = 12000) {
+  run_tool({
+    doc <- document_pages(reo, document)
+    base <- list(reo = doc$study$reo, title = doc$study$title, document = document, url = doc$url)
+    if (!is.null(search)) {
+      c(base, list(search = search, pages_total = length(doc$pages), hits = search_pages(doc$pages, search)))
+    } else {
+      c(base, read_pages(doc$pages, as.integer(start_page), max(1000, min(as.integer(max_chars), 40000))))
+    }
+  })
+}
+
+tool_list_merged_datasets <- function() {
+  run_tool(list(
+    datasets = lapply(names(MERGED_DATASETS), function(id) {
+      url <- merged_files(id)[[1]]$url
+      path <- cache_path(url)
+      list(
+        id = id, title = MERGED_DATASETS[[id]][["title"]], coverage = MERGED_DATASETS[[id]][["coverage"]],
+        url = url, downloaded = file.exists(path),
+        size_mb = if (file.exists(path)) round(file.size(path) / 2^20, 1)
+      )
+    }),
+    source = MERGED_PAGE_URL
+  ))
+}
+
+# --------------------------------------------------------------- variables
+
+tool_list_variables <- function(reos, search = NULL, include_value_labels = FALSE, file_index = NULL, limit = 200) {
+  run_tool({
+    if (!length(reos)) blocked("Provide at least one REO number.")
+    one <- function(reo) {
+      ds <- load_study(reo, file_index)
+      found <- search_variables(ds, search, include_value_labels)
+      list(
+        source = ds$reo, merged = ds$merged, title = ds$title, file = ds$url,
+        n_rows = ds$n_rows, n_variables = length(ds$variables),
+        detected_weight = detect_weight(ds),
+        design_variables = if (length(design_variables(ds))) design_variables(ds),
+        matches = length(found),
+        variables = utils::head(found, max(1, as.integer(limit))),
+        notes = if (length(ds$notes)) ds$notes
+      )
+    }
+    results <- lapply(utils::head(reos, 10), function(r) tryCatch(one(r), error = function(e) e))
+    ok <- !vapply(results, inherits, logical(1), "error")
+    errors <- lapply(which(!ok), function(i) list(reo = reos[[i]], error = conditionMessage(results[[i]])))
+    if (!any(ok)) stop(paste(vapply(errors, `[[`, "", "error"), collapse = "; "), call. = FALSE)
+    if (length(errors)) list(studies = results[ok], errors = errors) else list(studies = results[ok])
+  })
+}
+
+tool_describe_variables <- function(reo, variables, file_index = NULL) {
+  run_tool({
+    ds <- load_study(reo, file_index)
+    resolved <- lapply(variables, function(v) tryCatch(resolve_var(ds, v, "described"), error = function(e) NULL))
+    found <- !vapply(resolved, is.null, logical(1))
+    out <- list(source = ds$reo, title = ds$title, variables = lapply(unlist(resolved[found]), function(v) describe_variable(ds, v)))
+    if (any(!found)) {
+      missing <- variables[!found]
+      out$not_found <- I(missing)
+      similar <- Filter(length, stats::setNames(lapply(missing, function(v) similar_variables(ds, v)), missing))
+      if (length(similar)) out$similar_names <- similar
+      out$hint <- "Use ceo_list_variables with a search term to find the exact names."
+    }
+    out
+  })
+}
+
+# ---------------------------------------------------------------- analysis
+
+tool_frequencies <- function(reo, variable, weight = "auto", filters = NULL, drop_dk_na = FALSE,
+                             exclude_codes = NULL, keep_declared_missing = FALSE, cluster = "auto",
+                             strata = "auto", conf_level = 0.95, file_index = NULL) {
+  run_tool(svy_frequencies(
+    load_study(reo, file_index), variable,
+    conf_level = conf_level, weight = weight, filters = filters, drop_dk_na = drop_dk_na,
+    exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing,
+    cluster = cluster, strata = strata
+  ))
+}
+
+tool_crosstab <- function(reo, row, column, percent = "column", weight = "auto", filters = NULL,
+                          drop_dk_na = FALSE, exclude_codes = NULL, keep_declared_missing = FALSE,
+                          cluster = "auto", strata = "auto", conf_level = 0.95, file_index = NULL) {
+  run_tool(svy_crosstab(
+    load_study(reo, file_index), row, column,
+    percent = percent, conf_level = conf_level, weight = weight, filters = filters,
+    drop_dk_na = drop_dk_na, exclude_codes = exclude_codes,
+    keep_declared_missing = keep_declared_missing, cluster = cluster, strata = strata
+  ))
+}
+
+tool_summarize <- function(reo, variable, by = NULL, weight = "auto", filters = NULL, drop_dk_na = TRUE,
+                           exclude_codes = NULL, keep_declared_missing = FALSE, cluster = "auto",
+                           strata = "auto", conf_level = 0.95, file_index = NULL) {
+  run_tool(svy_mean(
+    load_study(reo, file_index), variable,
+    by = by, conf_level = conf_level, drop_dk_na = drop_dk_na, weight = weight, filters = filters,
+    exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing,
+    cluster = cluster, strata = strata
+  ))
+}
+
+tool_trend <- function(reo, variable, wave = NULL, weight = "auto", filters = NULL, drop_dk_na = FALSE,
+                       exclude_codes = NULL, keep_declared_missing = FALSE, cluster = "auto",
+                       strata = "auto", conf_level = 0.95, file_index = NULL) {
+  run_tool(svy_trend(
+    load_study(reo, file_index), variable,
+    wave = wave, conf_level = conf_level, filters = filters, weight = weight, drop_dk_na = drop_dk_na,
+    exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing,
+    cluster = cluster, strata = strata
+  ))
+}
+
+tool_loaded_datasets <- function() {
+  run_tool(list(
+    datasets = lapply(.datasets$items, function(ds) {
+      list(
+        source = ds$reo, merged = ds$merged, title = ds$title, file = ds$url, n_rows = ds$n_rows,
+        n_variables = length(ds$variables), columns_in_memory = length(ds$loaded)
+      )
+    }) |> unname(),
+    cache_dir = cache_dir()
+  ))
+}
+
+#' The MCP tools of the server, as ellmer tool definitions.
+ceo_tools <- function() {
+  annotations <- do.call(ellmer::tool_annotations, READ_ONLY)
+  tool <- function(fun, name, description, arguments = list()) {
+    ellmer::tool(fun, name = name, description = description, arguments = arguments, annotations = annotations)
+  }
+  list(
+    tool(
+      tool_search_studies, "ceo_search_studies",
+      paste(
+        "Search the Registre d'Estudis d'Opinió (REO) of the Centre d'Estudis d'Opinió (CEO,",
+        "Generalitat de Catalunya): metadata for every registered opinion study, with links to its",
+        "documents and, where published, its anonymised microdata.", WORKFLOW
+      ),
+      list(
+        query = ellmer::type_string("Full-text search over all fields, e.g. \"independència\", \"habitatge\", \"BOP 2025\".", required = FALSE),
+        collection = ellmer::type_string(paste(
+          "CEO collection: Baròmetres (BOP), Òmnibus, Sociopolítics, Informes, Valoracions del Govern, Debats,",
+          "Valors, Metodològic, Longitudinals, or \"Resta d'estudis de la Generalitat\". Accents and case are ignored."
+        ), required = FALSE),
+        descriptor = ellmer::type_string("Thematic area substring, e.g. \"Política\", \"Salut\".", required = FALSE),
+        year_from = ellmer::type_integer("First fieldwork year.", required = FALSE),
+        year_to = ellmer::type_integer("Last fieldwork year, inclusive.", required = FALSE),
+        methodology = ellmer::type_enum(c("quantitativa", "qualitativa", "mixta"), "Methodology.", required = FALSE),
+        has_microdata = ellmer::type_boolean("true to return only studies with downloadable microdata.", required = FALSE),
+        ceo_own_only = ellmer::type_boolean("true to exclude studies commissioned by other Generalitat units.", required = FALSE),
+        promoter = ellmer::type_string("Substring of the promoting department or unit.", required = FALSE),
+        order = ellmer::type_enum(c("newest", "oldest"), "Order by registration date (default newest).", required = FALSE),
+        limit = ellmer::type_integer("Maximum results, 1 to 100 (default 20).", required = FALSE),
+        offset = ellmer::type_integer("Offset for pagination.", required = FALSE)
+      )
+    ),
+    tool(
+      tool_get_study, "ceo_get_study",
+      "Full register record for one or more studies: fieldwork, universe, sample, sampling error, promoter, summary, and links to every document and microdata file.",
+      list(reos = ellmer::type_array(ellmer::type_string(), "REO numbers, e.g. [\"1169\"] or [\"REO1167\", \"1169\"]. Up to 20."))
+    ),
+    tool(
+      tool_read_document, "ceo_read_document",
+      "Read the text of a study document (PDF), or search within it. Questionnaires name the variable of each question (\"Indicador: ...\").",
+      list(
+        reo = ellmer::type_string("REO number."),
+        document = ellmer::type_string(paste(
+          "fitxa_tecnica, questionari_1..4, guio_1..2, informe_resultats_1..3, taules_estadistiques_1..2",
+          "or altres_documents_1..3 (see ceo_get_study). Default questionari_1."
+        ), required = FALSE),
+        search = ellmer::type_string("Return snippets around each match (accent- and case-insensitive), e.g. \"P29\" or \"independent\".", required = FALSE),
+        start_page = ellmer::type_integer("First page to return when reading.", required = FALSE),
+        max_chars = ellmer::type_integer("Approximate maximum characters to return (1000 to 40000).", required = FALSE)
+      )
+    ),
+    tool(
+      tool_list_merged_datasets, "ceo_list_merged_datasets",
+      paste(
+        "Merged CEO microdata files, each holding several waves of a series (e.g. every face-to-face",
+        "Baròmetre since 2014). They are not in the register: use the id in place of a REO number in the",
+        "microdata tools. Each record keeps the REO number of its wave in the variable REO. Files are",
+        "downloaded on first use (the face-to-face Baròmetre is about 250 MB) and checked daily for new versions."
+      )
+    ),
+    tool(
+      tool_list_variables, "ceo_list_variables",
+      paste(
+        "List or search the variables in the microdata of one or more studies or merged datasets.",
+        "Downloads the file on first use. Searching several studies at once helps find the equivalent",
+        "item across waves (names often differ). Also reports the weight and sampling design variables."
+      ),
+      list(
+        reos = ellmer::type_array(ellmer::type_string(), "REO numbers or merged dataset ids (up to 10)."),
+        search = ellmer::type_string("Words that must all appear in the variable name or label, e.g. \"independencia\".", required = FALSE),
+        include_value_labels = ellmer::type_boolean("Also search within value labels.", required = FALSE),
+        file_index = ellmer::type_integer("Microdata file (1-5) when a study has several.", required = FALSE),
+        limit = ellmer::type_integer("Maximum variables returned per study (default 200).", required = FALSE)
+      )
+    ),
+    tool(
+      tool_describe_variables, "ceo_describe_variables",
+      "Variable label, value labels (codes), declared missing values and range. Value labels flagged dk_na are \"no ho sap\" / \"no contesta\" type categories.",
+      list(
+        reo = ellmer::type_string("REO number or merged dataset id."),
+        variables = ellmer::type_array(ellmer::type_string(), "Variable names, as returned by ceo_list_variables."),
+        file_index = ellmer::type_integer("Microdata file (1-5) when a study has several.", required = FALSE)
+      )
+    ),
+    tool(
+      tool_frequencies, "ceo_frequencies",
+      paste(
+        "Weighted frequency distribution of one variable, with design-based standard errors, confidence",
+        "intervals (logit) and design effects for each category.", WORKFLOW
+      ),
+      c(list(variable = ellmer::type_string("Variable name.")), analysis_arguments())
+    ),
+    tool(
+      tool_crosstab, "ceo_crosstab",
+      paste(
+        "Weighted crosstab of two variables with design-based percentages, standard errors and confidence",
+        "intervals for each cell, column bases, and the Rao-Scott test of independence.", WORKFLOW
+      ),
+      c(
+        list(
+          row = ellmer::type_string("Row variable."),
+          column = ellmer::type_string("Column variable."),
+          percent = ellmer::type_enum(c("column", "row", "total"), "Percentage base (default column).", required = FALSE)
+        ),
+        analysis_arguments()
+      )
+    ),
+    tool(
+      tool_summarize, "ceo_summarize",
+      paste(
+        "Weighted mean of a numeric variable (e.g. a 0-10 scale) with standard error, confidence interval",
+        "and design effect, optionally by groups with a design-based test that all group means are equal.",
+        "Don't-know and no-answer codes are excluded by default.", WORKFLOW
+      ),
+      c(
+        list(
+          variable = ellmer::type_string("Numeric variable."),
+          by = ellmer::type_string("Optional grouping variable.", required = FALSE)
+        ),
+        analysis_arguments()
+      )
+    ),
+    tool(
+      tool_trend, "ceo_trend",
+      paste(
+        "Distribution of one variable in each wave of a merged dataset (e.g. \"bop_presencial\"): for every",
+        "wave its REO number, year, month, base, design, and the percentage and confidence interval of each",
+        "category. Waves where the question was not asked are listed separately. Check that wording and",
+        "codes did not change across waves before reading the series as a trend.", WORKFLOW
+      ),
+      c(
+        list(
+          variable = ellmer::type_string("Variable name."),
+          wave = ellmer::type_string("Variable identifying waves; default REO.", required = FALSE)
+        ),
+        analysis_arguments()
+      )
+    ),
+    tool(tool_loaded_datasets, "ceo_loaded_datasets", "Microdata files currently loaded in memory, and the cache directory.")
+  )
+}

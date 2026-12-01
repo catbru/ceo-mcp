@@ -54,37 +54,37 @@ test_that("the cache path matches the Python server", {
   old <- Sys.getenv("CEO_MCP_CACHE_DIR")
   Sys.setenv(CEO_MCP_CACHE_DIR = "/tmp/ceo")
   on.exit(Sys.setenv(CEO_MCP_CACHE_DIR = old))
-  path <- ceostats:::cache_path("https://documents.dadesobertes.gencat.cat/ceo/docs/REO1169_microdades_anonimitzades.sav")
+  path <- ceomcp:::cache_path("https://documents.dadesobertes.gencat.cat/ceo/docs/REO1169_microdades_anonimitzades.sav")
   expect_equal(basename(path), "2a16e816d7_REO1169_microdades_anonimitzades.sav")
   expect_equal(basename(dirname(path)), "files")
 })
 
 test_that("REO numbers and merged ids are recognised", {
-  expect_equal(ceostats:::normalise_reo("REO 01169"), "1169")
-  expect_equal(ceostats:::normalise_reo(1169), "1169")
-  expect_error(ceostats:::normalise_reo("abc"), "^BLOCKED")
-  expect_equal(ceostats:::merged_id("BOP-Presencial"), "bop_presencial")
-  expect_equal(ceostats:::merged_id("acumulat bop presencial"), "bop_presencial")
-  expect_null(ceostats:::merged_id("1169"))
+  expect_equal(ceomcp:::normalise_reo("REO 01169"), "1169")
+  expect_equal(ceomcp:::normalise_reo(1169), "1169")
+  expect_error(ceomcp:::normalise_reo("abc"), "^BLOCKED")
+  expect_equal(ceomcp:::merged_id("BOP-Presencial"), "bop_presencial")
+  expect_equal(ceomcp:::merged_id("acumulat bop presencial"), "bop_presencial")
+  expect_null(ceomcp:::merged_id("1169"))
 })
 
 test_that("version metadata are read within the refresh interval without asking the server", {
   path <- tempfile(fileext = ".sav")
   writeBin(as.raw(1:10), path)
-  ceostats:::write_meta(path, list(last_modified = "Wed, 10 Dec 2025 10:00:00 GMT", content_length = "10"))
+  ceomcp:::write_meta(path, list(last_modified = "Wed, 10 Dec 2025 10:00:00 GMT", content_length = "10"))
   meta <- jsonlite::fromJSON(paste0(path, ".meta.json"))
   expect_equal(meta$content_length, "10")
   # The URL is never contacted: the check was just recorded.
-  expect_false(ceostats:::is_stale("https://invalid.example/file.sav", path, 3600))
+  expect_false(ceomcp:::is_stale("https://invalid.example/file.sav", path, 3600))
 })
 
 test_that("SPSS files are read lazily, with their metadata", {
   path <- tempfile(fileext = ".sav")
   haven::write_sav(make_data(), path)
-  ds <- ceostats:::read_microdata(path, "sav", "9999", "Prova", "https://example/file.sav")
+  ds <- ceomcp:::read_microdata(path, "sav", "9999", "Prova", "https://example/file.sav")
   expect_equal(ds$n_rows, 400)
   expect_equal(names(ds$loaded), "OPINIO")
-  expect_equal(ceostats:::variable_label(ds, "ESCALA"), "Autoubicació ideològica")
+  expect_equal(ceomcp:::variable_label(ds, "ESCALA"), "Autoubicació ideològica")
   res <- svy_mean(ds, "ESCALA")
   expect_setequal(names(ds$loaded), c("OPINIO", "ESCALA", "PONDERA", "SECCIO_TEORICA", "CLUSTER_24"))
   reasons <- vapply(res$method$excluded, `[[`, character(1), "reason")
@@ -92,7 +92,7 @@ test_that("SPSS files are read lazily, with their metadata", {
 })
 
 test_that("the weight variable is detected", {
-  expect_equal(ceostats:::detect_weight(make_survey()), "PONDERA")
+  expect_equal(ceomcp:::detect_weight(make_survey()), "PONDERA")
 })
 
 test_that("frequencies match the weighted proportions", {
@@ -148,7 +148,7 @@ test_that("malformed filters are blocked", {
 
 test_that("unknown variables are blocked with suggestions", {
   expect_error(svy_frequencies(make_survey(), "OPINO"), "Similar names: OPINIO")
-  expect_equal(ceostats:::resolve_var(make_survey(), "opinio", "row"), "OPINIO")
+  expect_equal(ceomcp:::resolve_var(make_survey(), "opinio", "row"), "OPINIO")
 })
 
 test_that("column percentages sum to 100 and the Rao-Scott test is reported", {
@@ -211,7 +211,7 @@ test_that("pooled analyses of merged files fall back to weights when design vari
 })
 
 test_that("tool errors are returned as error results", {
-  res <- ceostats:::run_tool(stop("BLOCKED: test"))
+  res <- ceomcp:::run_tool(stop("BLOCKED: test"))
   expect_s3_class(res, "ellmer::ContentToolResult")
   expect_equal(res@error, "BLOCKED: test")
 })

@@ -1,0 +1,31 @@
+Package: ceomcp
+Title: MCP Server for the CEO Register of Opinion Studies
+Version: 0.2.0
+Authors@R: person("Jordi", "Muñoz", email = "jordi.munoz@ub.edu", role = c("aut", "cre"))
+Description: A Model Context Protocol server for the Registre d'Estudis
+    d'Opinió of the Centre d'Estudis d'Opinió (Generalitat de Catalunya). It
+    lets AI assistants search the register, read study documents, and compute
+    design-based estimates (proportions, crosstabs, means and trends across
+    waves) from the anonymised microdata of single studies and of the CEO's
+    merged files, using 'haven' to read the files and 'survey' for variance
+    estimation.
+License: EUPL-1.2
+URL: https://github.com/jordi-munoz/ceo-mcp
+BugReports: https://github.com/jordi-munoz/ceo-mcp/issues
+Encoding: UTF-8
+Depends: R (>= 4.1)
+Imports:
+    digest,
+    ellmer (>= 0.3.0),
+    haven,
+    httr2,
+    jsonlite,
+    mcptools,
+    pdftools,
+    survey,
+    tidyselect,
+    utils
+Suggests:
+    testthat (>= 3.0.0),
+    withr
+Config/testthat/edition: 3

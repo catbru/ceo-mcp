@@ -1,10 +1,10 @@
-# Design-based estimates with the survey package.
+# Design-based estimates with the survey package: standard errors, confidence
+# intervals and design effects by Taylor linearisation, the Rao-Scott test for
+# crosstabs and a Wald test for differences in means.
 #
-# Case selection follows prepare() in the Python server's stats.py, so point
-# estimates and bases match those of ceo_frequencies, ceo_crosstab,
-# ceo_summarize and ceo_trend. What R adds is variance estimation: standard
-# errors, confidence intervals and design effects by Taylor linearisation, the
-# Rao-Scott test for crosstabs and a Wald test for differences in means.
+# Every result carries a `method` block stating the weight, the filters, the
+# categories excluded, the bases and the design, so that figures can be
+# reported with their provenance.
 #
 # The sampling design is used automatically when the file has design variables
 # for every analysed case: census sections as primary sampling units and the

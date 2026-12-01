@@ -1,15 +1,8 @@
 # ceo-mcp
 
-MCP (Model Context Protocol) servers for the Registre d'Estudis d'Opinió (REO) of the Centre d'Estudis d'Opinió (CEO, Generalitat de Catalunya). They let AI assistants search the register, read study documents, and compute weighted estimates directly from the anonymised microdata. Any MCP client works: Claude Code, Claude Desktop, OpenAI Codex, Gemini CLI, Cursor, VS Code with GitHub Copilot, and others.
+An MCP (Model Context Protocol) server for the Registre d'Estudis d'Opinió (REO) of the Centre d'Estudis d'Opinió (CEO, Generalitat de Catalunya), written in R. It lets AI assistants search the register, read study documents, and compute design-based estimates (proportions, crosstabs, means and trends across waves) from the anonymised microdata of single studies and of the CEO's merged files. Any MCP client works: Claude Code, Claude Desktop, OpenAI Codex, Gemini CLI, Cursor, VS Code with GitHub Copilot, and others.
 
-The repository contains two servers:
-
-* **`ceo`** (Python, required): the register, documents, variable metadata, descriptive statistics and trends across waves.
-* **`ceo-stats`** (R, optional, in [`r/`](r/)): design-based estimates with the `survey` package, adding standard errors, confidence intervals, design effects and design-based tests. It uses the sampling design variables automatically when a file has them, and shares the Python server's download cache.
-
-Both servers work with single studies from the register and with the CEO's merged microdata files, which hold every wave of a series in one file.
-
-The design follows the INE server ([es-ine/mcp](https://github.com/es-ine/mcp)): local stdio transport, read-only tools, caching, and provenance attached to every result. It differs in one respect. INE serves pre-aggregated tables, whereas the REO publishes metadata, PDF documents and microdata files, so these servers download and parse the microdata and compute the estimates themselves.
+The package is `ceomcp`. It reads the files with `haven` and estimates variances with `survey`, using the sampling design variables automatically when a file has them. Every result carries provenance: the study, the weight, the filters, every exclusion, the bases and the design.
 
 A detailed user guide in Catalan, with worked examples, is in [docs/guia-usuari.md](docs/guia-usuari.md).
 
@@ -25,32 +18,35 @@ No authentication is required. A Socrata application token can be set to raise r
 
 All tools are read-only.
 
-### Python server (`ceo`)
-
 | Tool | Purpose |
 |---|---|
 | `ceo_search_studies` | Search the register by text, collection (Baròmetres, Òmnibus, ...), thematic descriptor, fieldwork years, methodology, promoter, and availability of microdata. |
 | `ceo_get_study` | Full record for one or more REO numbers: fieldwork, universe, sample, sampling error, and links to all documents and microdata files. |
 | `ceo_read_document` | Text of a questionnaire, technical sheet or report (PDF), page by page, or snippets around a search term. |
-| `ceo_list_variables` | List or search variables in the microdata of one or more studies, by name and label. Useful to locate the same item across waves. |
-| `ceo_describe_variables` | Variable labels, value labels, declared missing values and ranges. |
-| `ceo_frequencies` | Weighted frequency distribution. |
-| `ceo_crosstab` | Weighted crosstab with column, row or total percentages, unweighted and weighted counts, and chi-square and Cramér's V. |
-| `ceo_summarize` | Weighted mean, standard deviation and approximate standard error, optionally by group. |
-| `ceo_trend` | Weighted distribution of a variable in each wave of a merged dataset, with the wave's REO number, year, month and base. |
 | `ceo_list_merged_datasets` | The merged microdata files and their identifiers. |
+| `ceo_list_variables` | List or search variables by name and label, in one or more studies or merged datasets. Also reports the weight and design variables. |
+| `ceo_describe_variables` | Variable labels, value labels, declared missing values and ranges. |
+| `ceo_frequencies` | Weighted percentages with standard errors, logit confidence intervals and design effects. |
+| `ceo_crosstab` | Weighted crosstab with column, row or total percentages, a standard error and confidence interval for every cell, and the Rao-Scott test. |
+| `ceo_summarize` | Weighted mean with standard error, confidence interval and design effect, optionally by group with a Wald test of equal means. |
+| `ceo_trend` | Percentages with confidence intervals in each wave of a merged dataset, each wave estimated with its own design. |
 | `ceo_loaded_datasets` | Files currently loaded in memory. |
 
-### R server (`ceo-stats`)
+The recommended sequence is search, read the questionnaire, list and describe variables, and then analyse. Invalid identifiers return an error beginning with `BLOCKED` that names the tool which resolves the problem and, for variable names, suggests similar names.
 
-| Tool | Purpose |
+The analysis tools share these arguments:
+
+| Argument | Meaning |
 |---|---|
-| `ceo_svy_frequencies` | Weighted proportions with standard errors, logit confidence intervals and design effects. |
-| `ceo_svy_crosstab` | Weighted crosstab with a standard error and confidence interval for every cell, and the Rao-Scott test of independence. |
-| `ceo_svy_mean` | Weighted mean with standard error, confidence interval and design effect, optionally by group with a design-based Wald test of equal means. |
-| `ceo_svy_trend` | Percentages with confidence intervals in each wave of a merged dataset, each wave estimated with its own design. |
-
-The R tools take the same arguments as their Python counterparts, plus `cluster`, `strata` and `conf_level`. Filters and exclusions are written as text, e.g. `"EDAT_GR=1,2; SEXE=2"`. Case selection follows the same rules, so point estimates and bases agree between the two servers.
+| `reo` | A REO number, or a merged dataset id such as `"bop_presencial"`. |
+| `weight` | `"auto"` (default), `"none"`, or a variable name. |
+| `filters` | Cases to keep, as text: `"EDAT_GR=1,2; SEXE=2"`. |
+| `drop_dk_na` | Exclude "no ho sap" / "no contesta" categories (default `false`, `true` for means). |
+| `exclude_codes` | Further codes to exclude, as text: `"P29=98,99"`. |
+| `keep_declared_missing` | Keep values declared missing in the SPSS file. |
+| `cluster`, `strata` | `"auto"` (default), `"none"`, or a variable name. See Methodological notes. |
+| `conf_level` | Confidence level (default 0.95). |
+| `file_index` | Which microdata file to use when a study has several. |
 
 ### Merged datasets
 
@@ -63,56 +59,38 @@ The R tools take the same arguments as their Python counterparts, plus `cluster`
 | `debats` | Debats |
 | `longitudinal` | Longitudinal survey |
 
-The id replaces the REO number in every microdata tool of both servers. Each record keeps the REO number of its wave in the variable `REO`, so waves can be filtered (`{"REO": [1169]}`) or compared with `ceo_trend` and `ceo_svy_trend`. Files are read lazily: variable names and labels come from the file header, and only the columns an analysis needs are read (a couple of seconds for the largest file). Merged files are updated by the CEO as waves are added, so both servers check once a day whether a newer version is published and download it if so. Download the largest file in advance with `uv run ceo-mcp check bop_presencial`, since 250 MB may take longer than a client's tool timeout.
-
-The recommended sequence is search, read the questionnaire, list and describe variables, and then analyse. Invalid identifiers return an error beginning with `BLOCKED` that names the tool which resolves the problem and, for variable names, suggests similar names.
+The id replaces the REO number in every microdata tool. Each record keeps the REO number of its wave in the variable `REO`, so waves can be filtered (`"REO=1169"`) or compared with `ceo_trend`. Files are read lazily: variable names and labels come from the file header, and only the columns an analysis needs are read (a couple of seconds for the largest file). The CEO updates merged files as waves are added, so the server checks once a day whether a newer version is published and downloads it if so.
 
 ## Installation
-
-### Python server
-
-Requirements: Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
-
-```bash
-git clone https://github.com/jordi-munoz/ceo-mcp.git
-cd ceo-mcp
-uv sync
-```
-
-Check access to the live register and load one study (by default REO 1169, the second 2026 wave of the Baròmetre d'Opinió Política):
-
-```bash
-uv run ceo-mcp check
-uv run ceo-mcp check 1167
-```
-
-### R server (optional)
 
 Requirements: R 4.1 or later.
 
 ```r
 install.packages("remotes")
-remotes::install_github("jordi-munoz/ceo-mcp", subdir = "r")
+remotes::install_github("jordi-munoz/ceo-mcp")
 ```
 
-or, from a local clone, `R CMD INSTALL r`. See [r/README.md](r/README.md).
+On Windows, R may print a message asking to install Rtools; the package is pure R and does not need it.
+
+Check access to the live register and load one study (by default REO 1169, the second 2026 wave of the Baròmetre d'Opinió Política), or download a merged file in advance:
+
+```bash
+Rscript -e "ceomcp::check()"
+Rscript -e "ceomcp::check('bop_presencial')"
+```
+
+Download the largest merged file in advance: 250 MB may take longer than a client's tool timeout.
 
 ## Connecting a client
 
-Every client needs the same two things: a command and its arguments. Replace `/path/to/ceo-mcp` with the absolute path of the clone. Add the `ceo-stats` entry only if you installed the R server. If the client cannot find `uv` or `Rscript`, give the full path (`which uv` or `where uv`; on Windows `Rscript.exe` is usually in `C:\Program Files\R\R-x.y.z\bin`).
+Every client needs the same command: `Rscript` with the arguments `-e ceomcp::serve()`. If the client cannot find `Rscript`, give its full path; on Windows it is usually `C:\Program Files\R\R-x.y.z\bin\Rscript.exe`.
 
-| Server | Command | Arguments |
-|---|---|---|
-| `ceo` | `uv` | `run --directory /path/to/ceo-mcp ceo-mcp` |
-| `ceo-stats` | `Rscript` | `-e ceostats::serve()` |
-
-The first analysis of a study downloads its microdata, which can take longer than some clients' default tool timeout. Raise the timeout where the client allows it.
+The first analysis of a study downloads its microdata, and a trend across many waves can take around 15 seconds. Raise the client's tool timeout where it allows it.
 
 ### Claude Code
 
 ```bash
-claude mcp add ceo -- uv run --directory /path/to/ceo-mcp ceo-mcp
-claude mcp add ceo-stats -- Rscript -e "ceostats::serve()"
+claude mcp add ceo -- Rscript -e "ceomcp::serve()"
 ```
 
 ### Claude Desktop
@@ -123,12 +101,8 @@ Settings, Developer, Edit Config (`claude_desktop_config.json`):
 {
   "mcpServers": {
     "ceo": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/ceo-mcp", "ceo-mcp"]
-    },
-    "ceo-stats": {
       "command": "Rscript",
-      "args": ["-e", "ceostats::serve()"]
+      "args": ["-e", "ceomcp::serve()"]
     }
   }
 }
@@ -137,21 +111,15 @@ Settings, Developer, Edit Config (`claude_desktop_config.json`):
 ### OpenAI Codex (CLI and IDE extension)
 
 ```bash
-codex mcp add ceo -- uv run --directory /path/to/ceo-mcp ceo-mcp
-codex mcp add ceo-stats -- Rscript -e "ceostats::serve()"
+codex mcp add ceo -- Rscript -e "ceomcp::serve()"
 ```
 
 or in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.ceo]
-command = "uv"
-args = ["run", "--directory", "/path/to/ceo-mcp", "ceo-mcp"]
-tool_timeout_sec = 300
-
-[mcp_servers.ceo-stats]
 command = "Rscript"
-args = ["-e", "ceostats::serve()"]
+args = ["-e", "ceomcp::serve()"]
 startup_timeout_sec = 60
 tool_timeout_sec = 300
 ```
@@ -164,13 +132,8 @@ tool_timeout_sec = 300
 {
   "mcpServers": {
     "ceo": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/ceo-mcp", "ceo-mcp"],
-      "timeout": 300000
-    },
-    "ceo-stats": {
       "command": "Rscript",
-      "args": ["-e", "ceostats::serve()"],
+      "args": ["-e", "ceomcp::serve()"],
       "timeout": 300000
     }
   }
@@ -190,13 +153,8 @@ tool_timeout_sec = 300
   "servers": {
     "ceo": {
       "type": "stdio",
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/ceo-mcp", "ceo-mcp"]
-    },
-    "ceo-stats": {
-      "type": "stdio",
       "command": "Rscript",
-      "args": ["-e", "ceostats::serve()"]
+      "args": ["-e", "ceomcp::serve()"]
     }
   }
 }
@@ -207,69 +165,81 @@ tool_timeout_sec = 300
 For clients that connect to a URL rather than launching a process:
 
 ```bash
-uv run ceo-mcp --http --host 127.0.0.1 --port 8000
-Rscript -e "ceostats::serve('http', port = 8001)"
+Rscript -e "ceomcp::serve('http', port = 8000)"
+```
+
+## Using the functions from R
+
+The estimators can be called directly, without an assistant:
+
+```r
+library(ceomcp)
+ds <- load_study("1169")
+svy_frequencies(ds, "ACTITUD_INDEPENDENCIA", drop_dk_na = TRUE)
+svy_crosstab(ds, "ACTITUD_INDEPENDENCIA", "EDAT_GR")
+svy_mean(ds, "IDEOL_0_10", by = "EDAT_GR")
+
+bop <- load_study("bop_presencial")
+svy_trend(bop, "ACTITUD_INDEPENDENCIA", drop_dk_na = TRUE)
 ```
 
 ## Configuration
 
-Environment variables, all optional. Both servers read the cache settings.
+Environment variables, all optional.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CEO_MCP_CACHE_DIR` | `~/.cache/ceo-mcp` | Where downloaded files and extracted text are stored. Shared by both servers. |
+| `CEO_MCP_CACHE_DIR` | `~/.cache/ceo-mcp` | Where downloaded files and extracted text are stored. |
 | `CEO_MCP_MAX_DATASETS` | `4` | Number of microdata files kept in memory. |
-| `CEO_MCP_MAX_DOWNLOAD_MB` | `500` | Maximum size of a single download (Python server). |
-| `CEO_MCP_REGISTRY_TTL` | `3600` | Seconds register queries are cached in memory (Python server). |
+| `CEO_MCP_MAX_DOWNLOAD_MB` | `500` | Maximum size of a single download. |
+| `CEO_MCP_REGISTRY_TTL` | `3600` | Seconds register queries are cached in memory. |
 | `CEO_MCP_MERGED_REFRESH` | `86400` | Seconds between checks for a new version of a merged file. |
-| `CEO_MCP_HTTP_TIMEOUT` | `60` | Timeout for register queries, in seconds (Python server). |
+| `CEO_MCP_HTTP_TIMEOUT` | `60` | Timeout for register queries, in seconds. |
 | `CEO_MCP_DOWNLOAD_TIMEOUT` | `300` | Timeout for file downloads, in seconds. |
-| `SOCRATA_APP_TOKEN` | none | Socrata application token (Python server). |
+| `SOCRATA_APP_TOKEN` | none | Socrata application token. |
 
 Files of single studies are cached permanently, since published documents do not change; merged files are checked as described above. Delete the cache directory to force a refresh.
 
 ## Methodological notes
 
-Every analytical result includes a `method` block with the REO number, the file used, the weight, the filters, every exclusion with its count, and the unweighted and weighted bases. Figures reported from either server should carry this information.
+Every analytical result includes a `method` block with the REO number or merged dataset, the file used, the weight, the filters, every exclusion with its count, the unweighted and weighted bases, and the design. Figures reported from the server should carry this information.
 
-* Weights. With `weight="auto"` the servers look for a weight variable by name (`PONDERA`, `PES`, `PESO`, `WEIGHT`, ...) and then by label. If none is found, estimates are unweighted and the `method` block says so. The weight can be set explicitly or disabled with `weight="none"`. A detected weight may be constant: in the 2026 Baròmetres, `PONDERA` is 1 for every case.
-* Missing values. Values declared missing in the SPSS file are excluded by default. Categories labelled as "no ho sap", "no contesta", "NS/NC" and similar are kept in frequencies and crosstabs, as in the CEO's published tables, unless `drop_dk_na=true`. They are dropped by default for means, where they would otherwise distort the result. Further codes can be excluded with `exclude_codes`.
-* Inference. The Python server is descriptive: its chi-square test rescales weights to the unweighted sample size, and the standard error in `ceo_summarize` uses the Kish effective sample size. The R server estimates variances by Taylor linearisation and uses the Rao-Scott correction for crosstabs.
-* Sampling design. The face-to-face Baròmetres sample census sections within strata of politically similar sections. Their files carry the section (`SECCIO_TEORICA`, from 2019) and the stratum (`CLUSTER_21` from 2022, `CLUSTER_24` from mid-2025). With the default `cluster="auto"` and `strata="auto"`, the R tools use these variables whenever every analysed case has them; in merged files, clusters and strata are defined within each wave. The `method` block states the design used. When the variables are missing, as in earlier waves and most other studies, the sample is treated as weighted simple random sampling and standard errors are likely to be too small: in the 2019-2020 waves, which have sections but no strata, design effects are around 2. The Python server reports the design variables in `ceo_list_variables` and in the `method` block but does not use them.
+* Weights. With `weight="auto"` the server looks for a weight variable by name (`PONDERA`, `PES`, `PESO`, `WEIGHT`, ...) and then by label. If none is found, estimates are unweighted and the `method` block says so. A detected weight may be constant: in the 2026 Baròmetres, `PONDERA` is 1 for every case.
+* Missing values. Values declared missing in the SPSS file are excluded by default. Categories labelled as "no ho sap", "no contesta", "NS/NC" and similar are kept in frequencies and crosstabs, as in the CEO's published tables, unless `drop_dk_na=true`. They are dropped by default for means. Further codes can be excluded with `exclude_codes`.
+* Sampling design. The face-to-face Baròmetres sample census sections within strata of politically similar sections. Their files carry the section (`SECCIO_TEORICA`, from 2019) and the stratum (`CLUSTER_21` from 2022, `CLUSTER_24` from mid-2025). With the default `cluster="auto"` and `strata="auto"`, the server uses these variables whenever every analysed case has them; in merged files, clusters and strata are defined within each wave. When they are missing, as in earlier waves and most other studies, the sample is treated as weighted simple random sampling and standard errors are likely to be too small: in the 2019-2020 waves, which have sections but no strata, design effects are around 2.
+* Inference. Variances are estimated by Taylor linearisation; percentages get logit intervals; crosstabs use the Rao-Scott second-order correction; differences in means use a design-based Wald test. Design effects are relative to simple random sampling of the same number of cases.
 * Comparability. Variable names, codes and question wording change across waves. Use `ceo_list_variables` on several REO numbers and check the questionnaires before comparing estimates over time.
-* Coverage. Many older studies, and most studies in the collection "Resta d'estudis de la Generalitat", have documents but no microdata. Some microdata are only published as CSV or Excel files; CSV files carry no labels and are read only by the Python server, and Excel files are not supported.
+* Coverage. Many older studies, and most studies in the collection "Resta d'estudis de la Generalitat", have documents but no microdata. Some microdata are only published as CSV or Excel files; CSV files carry no labels, and Excel files are not supported.
+
+## Limitations of the MCP layer
+
+The server uses [mcptools](https://posit-dev.github.io/mcptools/). It handles one request at a time, so a long download or trend delays other calls until it finishes. It also reports a generic server name and instructions to the client; the recommended workflow is therefore written into the descriptions of the tools.
 
 ## Development
 
-```bash
-uv run pytest
-Rscript -e 'testthat::test_local("r")'
+```r
+testthat::test_local()
 ```
 
-The tests run offline. The Python tests use real register records and a synthetic SPSS file and PDF served through a mocked HTTP layer; the R tests use a synthetic labelled dataset. Both compare weighted estimates against independent calculations.
+The tests run offline. They use real register records and a synthetic SPSS file and PDF served through fake network functions, and they compare weighted estimates against independent calculations.
 
 Code layout:
 
 ```
-src/ceo_mcp/
-  server.py      entry point and the `check` command
-  tools.py       MCP server and tool definitions
-  state.py       loaded datasets, documents and identifier validation
-  client.py      HTTP client for the register and documents, with disk cache
-  cache.py       in-memory TTL and LRU caches
-  models.py      normalised register records
-  microdata.py   reading SPSS, CSV and Stata files; variable metadata; weight detection
-  stats.py       weighted frequencies, crosstabs and summaries
-  documents.py   PDF text extraction and search
-  config.py      endpoints and settings
-r/
-  R/register.R   register lookup and downloads into the shared cache
-  R/microdata.R  reading SPSS and Stata files with haven; metadata; weight detection
-  R/stats.R      design-based estimates with survey
-  R/tools.R      MCP tool definitions and serve()
+R/
+  config.R      endpoints, catalogues and settings
+  http.R        network access (register queries, downloads, version checks)
+  register.R    register search and records, cache and downloads
+  documents.R   PDF text extraction and search
+  microdata.R   reading SPSS, Stata and CSV files lazily; metadata; weight detection
+  stats.R       design-based estimates with survey
+  tools.R       MCP tool definitions
+  server.R      serve() and check()
 docs/
   guia-usuari.md user guide (Catalan)
 ```
+
+Version 0.1 was a Python server with an optional R companion for the statistics. It is in the repository history.
 
 ## Licence
 

@@ -1,5 +1,6 @@
 export(as_ceo_dataset)
 export(ceo_tools)
+export(check)
 export(load_study)
 export(serve)
 export(svy_crosstab)
