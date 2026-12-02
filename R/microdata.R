@@ -8,12 +8,42 @@
 # everything would take most of a gigabyte of memory. CSV files are supported
 # as a fallback but contain only codes.
 
-WEIGHT_NAMES <- c("pondera", "ponderacio", "ponderador", "pes", "peso", "weight", "wgt", "pond", "factor")
-WEIGHT_LABEL_PATTERN <- "\\b(pondera\\w*|ponderacio\\w*|weight\\w*|pes de|peso)\\b"
+# Weight variables are recognised by name, in this order. "pes", "peso" and
+# "factor" are also common names for other things (body weight, a factor
+# score), so they count only when the variable label speaks of weighting.
+WEIGHT_NAMES <- c("pondera", "ponderacio", "ponderador", "weight", "wgt", "pond")
+AMBIGUOUS_WEIGHT_NAMES <- c("pes", "peso", "factor")
+WEIGHT_LABEL_PATTERN <- "\\b(pondera\\w*|ponderacio\\w*|weight\\w*|factor d.elevacio|factor de ponderacio)\\b"
+PANEL_WEIGHT_PATTERN <- "(panel|longitudinal)"
 DK_NA_PATTERN <- paste0(
-  "^\\s*(no ho sap|no sap|no ho se|no ho sabria|no contesta|no contestat|no respon|",
+  "^\\s*(no ho sap|no sap|no ho se|no ho sabria|no sabria|no contesta|no contestat|no respon|",
+  "no (el|la|els|les|l.) coneix|no coneix|prefereixo no (contestar|respondre)|",
   "ns\\s*/?\\s*nc|ns|nc|no sabe|ns-nc|dk|na|don.?t know|no answer|refused)\\b"
 )
+
+# Self-administered studies and the panel code missing values as 1111-9999
+# (and their negatives) labelled "Valor perdut per ...". The SPSS files do not
+# declare them missing, and the same numbers are valid codes elsewhere (1111
+# and 4444 are occupations, 8001 a municipality), so they are recognised by
+# their label, never by their value. Structural codes (question not asked,
+# filter, mode of administration, technical error, information not
+# recoverable) are always excluded; non-response codes (omitted answer,
+# unclassifiable answer, prefer not to answer) behave like "no contesta".
+MISSING_LABEL_PATTERN <- "^\\s*valor perdut\\b"
+NONRESPONSE_LABEL_PATTERN <- "(resposta no classificable|omissio de resposta|prefereix\\w* no contestar|no contesta|no sap)"
+STRUCTURAL_LABEL_PATTERN <- "^\\s*(no aplicable|no procedeix)\\b"
+
+# Variables that describe the sample, not the respondents. They have no
+# analytic meaning and give tiny cells, so they are refused as filters or
+# groupings; clustering uses them through the cluster and strata arguments.
+DESIGN_ONLY_PATTERN <- "^(SECCIO_TEORICA|ID_RUTA|CLUSTER_?[0-9]+|CUSEC[0-9]*|ID_ANONIM|IDENTIFICADOR_COMPLET)$"
+
+# Panel files identify the person across waves.
+PANEL_ID_VARIABLES <- c("ID_ANONIM", "ID_PANEL", "ID_PANELISTA")
+
+# Direct vote intention, which the CEO publishes only after a correction.
+VOTE_INTENTION_NAME_PATTERN <- "^(INT|INTENCIO)_.*VOT"
+VOTE_INTENTION_LABEL_PATTERN <- "(intencio (directa )?de vot|votaria|a quin partit votaria)"
 
 .datasets <- new.env(parent = emptyenv())
 .datasets$items <- list()
@@ -23,10 +53,29 @@ normalise_text_keep_length <- function(x) {
   chartr("àáâäèéêëìíîïòóôöùúûüçñ·’", "aaaaeeeeiiiioooouuuucn.'", tolower(enc2utf8(as.character(x))))
 }
 
-normalise_text <- function(x) trimws(normalise_text_keep_length(x))
+normalise_text <- function(x) trim(normalise_text_keep_length(x))
 
 is_dk_na_label <- function(label) {
   !is.na(label) & grepl(DK_NA_PATTERN, normalise_text(label), perl = TRUE)
+}
+
+#' Type of a missing-value label: "structural", "nonresponse" or NA.
+#'
+#' An unrecognised "Valor perdut per ..." label is taken as structural, so that
+#' it is excluded rather than counted as an answer.
+missing_code_type <- function(label) {
+  n <- normalise_text(label)
+  out <- rep(NA_character_, length(label))
+  known <- !is.na(label)
+  lost <- known & grepl(MISSING_LABEL_PATTERN, n, perl = TRUE)
+  out[lost] <- ifelse(grepl(NONRESPONSE_LABEL_PATTERN, n[lost], perl = TRUE), "nonresponse", "structural")
+  out[known & !lost & grepl(STRUCTURAL_LABEL_PATTERN, n, perl = TRUE)] <- "structural"
+  out
+}
+
+# Labelled codes that are not answers on the variable's own scale.
+non_answer_codes <- function(labels) {
+  labels[is_dk_na_label(labels) | !is.na(missing_code_type(labels))]
 }
 
 # A dataset is an environment so that columns read later are kept.
@@ -50,7 +99,13 @@ new_dataset <- function(reo, title, url, meta, n_rows, reader = NULL, loaded = l
 
 #' Wrap a data frame read with haven as a CEO dataset with every column in memory.
 as_ceo_dataset <- function(data, reo, title = NULL, url = NA_character_, merged = FALSE) {
-  new_dataset(reo, title, url, data[0, , drop = FALSE], nrow(data), loaded = as.list(data), merged = merged)
+  meta <- data[0, , drop = FALSE]
+  # Subsetting a data frame drops the variable label of plain vectors.
+  for (var in names(data)) {
+    label <- attr(data[[var]], "label", exact = TRUE)
+    if (!is.null(label)) attr(meta[[var]], "label") <- label
+  }
+  new_dataset(reo, title, url, meta, nrow(data), loaded = as.list(data), merged = merged)
 }
 
 # The given columns as a named list, reading from the file those not yet in memory.
@@ -70,6 +125,39 @@ source_label <- function(ds) if (isTRUE(ds$merged)) paste("merged dataset", ds$r
 
 merged_files <- function(id) {
   lapply(c("sav", "csv"), function(f) list(field = paste0("merged_", f), url = paste0(MERGED_FILES_BASE, id, ".", f), format = f))
+}
+
+#' Search the variables of every merged file already downloaded, reading only
+#' their metadata; files not yet downloaded are listed, not fetched.
+search_all_merged <- function(search = NULL, include_value_labels = FALSE, limit = 200) {
+  searched <- list()
+  not_downloaded <- character()
+  for (s in merged_catalogue()) {
+    if (!merged_is_downloaded(s$id)) {
+      not_downloaded <- c(not_downloaded, s$id)
+      next
+    }
+    ds <- tryCatch(load_study(s$id), error = function(e) NULL)
+    if (is.null(ds)) next
+    found <- search_variables(ds, search, include_value_labels)
+    if (length(found)) {
+      searched[[length(searched) + 1]] <- list(
+        source = s$id, title = ds$title, matches = length(found),
+        variables = utils::head(found, max(1, as.integer(limit)))
+      )
+    } else {
+      searched[[length(searched) + 1]] <- list(source = s$id, title = ds$title, matches = 0L)
+    }
+  }
+  out <- list(search = search, merged_datasets = searched)
+  if (length(not_downloaded)) {
+    out$not_searched <- not_downloaded
+    out$not_searched_note <- paste(
+      "These merged files have not been downloaded yet, so their variables were not searched.",
+      "Load one with ceo_list_variables on its id (the face-to-face Baròmetre is about 250 MB)."
+    )
+  }
+  out
 }
 
 choose_file <- function(files, index = NULL) {
@@ -109,7 +197,7 @@ load_study <- function(reo, file_index = NULL) {
     title <- study$title
   } else {
     files <- merged_files(mid)
-    title <- MERGED_DATASETS[[mid]][["title"]]
+    title <- MERGED_DATASETS[[mid]][["title"]] %||% merged_catalogue()[[mid]]$title
   }
   file <- choose_file(files, file_index)
   path <- download_file(file$url, refresh_after = if (is.null(mid)) NULL else merged_refresh())
@@ -159,8 +247,7 @@ read_microdata <- function(path, format, reo, title, url, merged = FALSE) {
 }
 
 read_csv_file <- function(path) {
-  first <- readLines(path, n = 1, warn = FALSE, encoding = "UTF-8")
-  sep <- if (lengths(regmatches(first, gregexpr(";", first))) > lengths(regmatches(first, gregexpr(",", first)))) ";" else ","
+  sep <- csv_separator(path)
   for (encoding in c("UTF-8-BOM", "latin1")) {
     data <- tryCatch(
       utils::read.csv(path, sep = sep, fileEncoding = encoding, check.names = FALSE, stringsAsFactors = FALSE),
@@ -299,17 +386,69 @@ describe_variable <- function(ds, var, max_labels = 60) {
   )
   if (length(labels)) {
     shown <- utils::head(seq_along(labels), max_labels)
+    types <- missing_code_type(labels)
     info$value_labels <- lapply(shown, function(i) {
-      list(code = as.numeric(names(labels)[i]), label = unname(labels[i]), dk_na = is_dk_na_label(labels[i]))
+      list(
+        code = as.numeric(names(labels)[i]), label = unname(labels[i]), dk_na = unname(is_dk_na_label(labels[i])),
+        missing_type = if (!is.na(types[i])) types[i]
+      )
     })
     if (length(labels) > max_labels) info$value_labels_truncated <- length(labels) - max_labels
+    if (any(!is.na(types))) {
+      info$missing_codes_note <- paste(
+        "Codes with missing_type 'structural' (question not asked, filter, mode, technical error) are always",
+        "excluded; 'nonresponse' codes are excluded with drop_dk_na=true."
+      )
+    }
   } else if (is.numeric(v) && any(!is.na(v))) {
     info$range <- range(v, na.rm = TRUE)
     info$n_distinct <- length(unique(v[!is.na(v)]))
   }
   missing <- declared_missing(ds, var)
   if (length(missing)) info$declared_missing <- missing
+  related <- related_versions(ds, var)
+  if (length(related)) info <- c(info, related)
+  if (is_vote_intention(ds, var)) info$vote_intention <- VOTE_NOTICE
+  if (grepl(DESIGN_ONLY_PATTERN, var)) info$design_variable <- TRUE
   info
+}
+
+# A variable ending in _R is a recoding (grouped categories) of the variable
+# with the same name without the suffix.
+related_versions <- function(ds, var) {
+  out <- list()
+  if (grepl("_R$", var) && sub("_R$", "", var) %in% ds$variables) out$raw_version <- sub("_R$", "", var)
+  if (paste0(var, "_R") %in% ds$variables) out$recoded_version <- paste0(var, "_R")
+  out
+}
+
+VOTE_NOTICE <- paste(
+  "Direct vote intention as declared by respondents. It is not the CEO's vote estimate, which corrects",
+  "direct intention in several documented steps and is published only in the study's results report.",
+  "Do not present these percentages as the CEO's estimate."
+)
+
+is_vote_intention <- function(ds, var) {
+  if (grepl(VOTE_INTENTION_NAME_PATTERN, var)) {
+    return(TRUE)
+  }
+  label <- variable_label(ds, var)
+  !is.na(label) && grepl(VOTE_INTENTION_LABEL_PATTERN, normalise_text(label), perl = TRUE)
+}
+
+is_design_only <- function(var) grepl(DESIGN_ONLY_PATTERN, var)
+
+# Refuse sampling-design and identifier variables where an analytic variable is expected.
+analytic_var <- function(ds, name, role) {
+  var <- resolve_var(ds, name, role)
+  if (is_design_only(var)) {
+    blocked(paste(
+      "'%s' describes the sample design or identifies respondents and cannot be used as %s variable:",
+      "it has no analytic meaning and gives tiny cells. Design variables are used through the cluster",
+      "and strata arguments."
+    ), var, role)
+  }
+  var
 }
 
 design_variables <- function(ds) {
@@ -320,8 +459,26 @@ design_variables <- function(ds) {
   Filter(length, found)
 }
 
-detect_weight <- function(ds) {
+#' Plausible weight variables, best first, with the reason each was chosen.
+#'
+#' Cached in the dataset, since checking plausibility reads the columns.
+weight_candidates <- function(ds) {
+  if (!is.null(ds$weight_candidates)) {
+    return(ds$weight_candidates)
+  }
   numeric <- ds$variables[vapply(ds$variables, function(v) is_numeric_var(ds, v), logical(1))]
+  norm <- normalise_text(numeric)
+  labels <- vapply(numeric, function(v) {
+    lab <- variable_label(ds, v)
+    if (is.na(lab)) "" else normalise_text(lab)
+  }, character(1))
+  label_ok <- grepl(WEIGHT_LABEL_PATTERN, labels, perl = TRUE)
+  rank <- rep(NA_real_, length(numeric))
+  rank[label_ok] <- 4
+  rank[label_ok & (norm %in% AMBIGUOUS_WEIGHT_NAMES | grepl("^(pes|peso)_", norm))] <- 3
+  rank[grepl("^(pondera|weight)", norm)] <- 2
+  rank[norm %in% WEIGHT_NAMES] <- 1 + match(norm[norm %in% WEIGHT_NAMES], WEIGHT_NAMES) / 100
+  reason <- c("name", "name prefix", "ambiguous name with a weighting label", "weighting label")
   plausible <- function(var) {
     if (length(attr(ds$meta[[var]], "labels", exact = TRUE))) {
       return(FALSE)
@@ -330,19 +487,47 @@ detect_weight <- function(ds) {
     s <- s[!is.na(s)]
     length(s) > 0 && all(s >= 0) && (length(unique(s)) > 1 || s[1] == 1)
   }
-  norm <- normalise_text(numeric)
-  for (cand in WEIGHT_NAMES) {
-    hit <- numeric[norm == cand]
-    if (length(hit) && plausible(hit[1])) return(hit[1])
+  out <- list()
+  for (i in order(rank)) {
+    if (is.na(rank[i]) || !plausible(numeric[i])) next
+    lab <- variable_label(ds, numeric[i])
+    out[[length(out) + 1]] <- list(
+      name = numeric[i], label = if (!is.na(lab)) lab, reason = reason[floor(rank[i])],
+      panel = grepl(PANEL_WEIGHT_PATTERN, paste(norm[i], labels[i]))
+    )
   }
-  for (i in seq_along(numeric)) {
-    if (grepl("^(pondera|weight|pes_)", norm[i]) && plausible(numeric[i])) return(numeric[i])
+  ds$weight_candidates <- out
+  out
+}
+
+detect_weight <- function(ds) {
+  cands <- weight_candidates(ds)
+  if (length(cands)) cands[[1]]$name else NULL
+}
+
+# A weight for respondents followed across waves, if the file has one.
+panel_weight <- function(ds) {
+  hit <- Filter(function(c) isTRUE(c$panel), weight_candidates(ds))
+  if (length(hit)) hit[[1]]$name else NULL
+}
+
+#' The variable identifying the person across waves of a merged panel file,
+#' or NULL when waves are independent samples.
+panel_id <- function(ds) {
+  if (isTRUE(ds$panel_checked)) {
+    return(ds$panel_id_var)
   }
-  for (var in numeric) {
-    lab <- variable_label(ds, var)
-    if (!is.na(lab) && grepl(WEIGHT_LABEL_PATTERN, normalise_text(lab), perl = TRUE) && plausible(var)) {
-      return(var)
+  ds$panel_checked <- TRUE
+  ds$panel_id_var <- NULL
+  if (isTRUE(ds$merged)) {
+    for (var in intersect(PANEL_ID_VARIABLES, ds$variables)) {
+      id <- codes_of(ds_col(ds, var))
+      id <- id[if (is.character(id)) !is.na(id) & nzchar(trimws(id)) else !is.na(id)]
+      if (anyDuplicated(id)) {
+        ds$panel_id_var <- var
+        break
+      }
     }
   }
-  NULL
+  ds$panel_id_var
 }

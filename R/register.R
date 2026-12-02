@@ -29,7 +29,9 @@ register_query <- function(query) {
 merged_id <- function(source) {
   key <- gsub("[- ]", "_", normalise_text(source))
   key <- sub("^(acumulat|acumulada|merged)_", "", key)
-  if (key %in% names(MERGED_DATASETS)) key else NULL
+  # Series added to the open-data catalogue after this version are known once it has been read.
+  known <- c(names(MERGED_DATASETS), names(.register$merged$value))
+  if (key %in% known) key else NULL
 }
 
 normalise_reo <- function(reo) {
@@ -55,9 +57,12 @@ clean <- function(value) {
   if (is.null(value)) {
     return(NULL)
   }
-  value <- trimws(as.character(value))
+  value <- trim(as.character(value))
   if (value %in% c("", "NA", "N/A", "nan")) NULL else value
 }
+
+# trimws() is slow on long texts; PCRE is not.
+trim <- function(x) gsub("^\\s+|\\s+$", "", x, perl = TRUE)
 
 as_date <- function(value) {
   v <- clean(value)
