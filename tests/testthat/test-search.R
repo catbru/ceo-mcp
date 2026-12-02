@@ -151,3 +151,71 @@ test_that("promoter, methodology and free-text collection filters are applied", 
   expect_equal(reos(ceomcp:::local_search(methodology = "qualitative")), "717")
   expect_equal(reos(ceomcp:::local_search(collection = "rara")), "306")
 })
+
+test_that("alternative queries are searched and fused with the query", {
+  local_register()
+  res <- ceomcp:::local_search("canvi climàtic", alternative_queries = c("baròmetre climàtic", "transició energètica"))
+  # 1107 is second for the query but found by every alternative.
+  expect_equal(reos(res)[1], "1107")
+  expect_true("690" %in% reos(res))
+  expect_match(res$search$mode, "reciprocal rank fusion")
+  expect_equal(vapply(res$search$queries, `[[`, "", "query"), c("canvi climàtic", "baròmetre climàtic", "transició energètica"))
+  expect_equal(res$search$queries[[2]]$matches, 1)
+  expect_equal(res$studies[[1]]$found_by, c("canvi climàtic", "baròmetre climàtic", "transició energètica"))
+  # Each query adds at most 1, for its best study.
+  scores <- vapply(res$studies, `[[`, numeric(1), "score")
+  expect_false(is.unsorted(rev(scores)))
+  expect_lte(scores[1], 3)
+})
+
+test_that("an alternative finds what the query misses", {
+  local_register()
+  res <- ceomcp:::local_search("xyzzy", alternative_queries = "conspiració")
+  expect_equal(reos(res), "1143")
+  expect_match(res$search$matched, "all terms of at least one query")
+  expect_equal(res$search$queries[[1]]$matches, 0)
+  # Alternatives work without a query.
+  expect_equal(reos(ceomcp:::local_search(alternative_queries = c("conspiració", "fake news"))), "1143")
+  # Filters apply to every query.
+  expect_equal(reos(ceomcp:::local_search("canvi climàtic", alternative_queries = "transició energètica", has_microdata = TRUE)), "1107")
+})
+
+test_that("duplicate, empty and surplus alternatives are dropped", {
+  local_register()
+  res <- ceomcp:::local_search("canvi climàtic", alternative_queries = c("Canvi climatic", "", "de la"))
+  expect_null(res$search$queries)
+  expect_equal(res$search$interpreted_as[[1]]$term, "canvi climatic")
+  res <- ceomcp:::local_search("clima", alternative_queries = as.list(paste("clima", 2001:2009)))
+  expect_length(res$search$queries, 7)
+})
+
+test_that("the tool passes alternatives on, and the literal fallback says it ignores them", {
+  local_register()
+  res <- ceomcp:::tool_search_studies(query = "xyzzy", alternative_queries = list("conspiració"))
+  expect_equal(reos(res), "1143")
+  local_fake_network()
+  local_mocked_bindings(register_index = function() NULL)
+  res <- ceomcp:::tool_search_studies(query = "Baròmetre", alternative_queries = c("BOP"))
+  expect_match(res$search$alternative_queries, "ignored")
+})
+
+test_that("alternatives are searched without the built-in synonyms", {
+  local_register()
+  # The query itself still expands synonyms; an alternative is the assistant's own expansion.
+  expect_true("717" %in% reos(ceomcp:::local_search("housing")))
+  res <- ceomcp:::local_search("xyzzy", alternative_queries = c("housing", "conspiració"))
+  expect_equal(reos(res), "1143")
+  expect_null(res$search$queries[[2]]$interpreted_as[[1]]$also_matches)
+  # Also when the query is empty and an alternative comes first.
+  res <- ceomcp:::local_search("", alternative_queries = c("housing", "conspiració"))
+  expect_equal(reos(res), "1143")
+})
+
+test_that("a query matching few studies weighs more than a broad one", {
+  local_register()
+  # "climatic" matches 690, 1107 and 562; "transicio energetica" only 1107.
+  res <- ceomcp:::local_search(alternative_queries = c("climàtic", "transició energètica"))
+  expect_equal(reos(res)[1], "1107")
+  broad <- vapply(res$studies, function(s) identical(s$found_by, "climàtic"), logical(1))
+  expect_true(all(vapply(res$studies[broad], `[[`, numeric(1), "score") < 1))
+})

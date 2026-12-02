@@ -22,7 +22,7 @@ Totes les eines són de només lectura.
 
 | Eina | Funció |
 |---|---|
-| `ceo_search_studies` | Cerca al registre per text, col·lecció (Baròmetres, Òmnibus...), descriptor temàtic, anys del treball de camp, metodologia, promotor i disponibilitat de microdades. Cerca sobre una còpia local del registre: ignora els accents i les formes de les paraules, i afegeix sinònims en català, castellà i anglès. Quan no troba res, explica per què. |
+| `ceo_search_studies` | Cerca al registre per text, col·lecció (Baròmetres, Òmnibus...), descriptor temàtic, anys del treball de camp, metodologia, promotor i disponibilitat de microdades. Cerca sobre una còpia local del registre: ignora els accents i les formes de les paraules, i afegeix sinònims en català, castellà i anglès. L'assistent hi pot afegir reformulacions de la consulta (`alternative_queries`), que es busquen i es combinen amb la consulta. Quan no troba res, explica per què. |
 | `ceo_get_study` | Fitxa completa d'un o més estudis: treball de camp, univers, mostra, error mostral, enllaços a tots els documents i fitxers de microdades, i els fitxers acumulats que també contenen l'estudi. |
 | `ceo_read_document` | Text d'un qüestionari, fitxa tècnica, informe (PDF) o taules estadístiques (.xls, .xlsx, .csv), pàgina a pàgina, o fragments al voltant d'una expressió. |
 | `ceo_list_merged_datasets` | Els fitxers de microdades acumulades, llegits del catàleg de dades obertes del CEO (`gp4k-sxxn`): onades, dates, mode d'administració, univers i estat. |

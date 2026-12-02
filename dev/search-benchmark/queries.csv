@@ -1,0 +1,15 @@
+id,kind,query,alternatives,expected,note
+climate,target,canvi climàtic,emergència climàtica|transició energètica|medi ambient|sostenibilitat|climate change,1107,Baròmetre climàtic 2023; speaks of "transició energètica" (review A3)
+racism,target,racisme,discriminació|xenofòbia|immigració|convivència|diversitat,1113,Enquesta sobre les discriminacions 2023
+independence,target,independència,Baròmetre d'Opinió Política|relacions Catalunya Espanya|autodeterminació|sobiranisme|opinió política,1019|1031|1035|1050|1061|1071|1082|1101|1112|1119|1126|1145|1167|1169|287|293|304|346|348|358|363|367|375|391|400|404|412|419|447|466|485|499|518|544|555|581|600|612|631|652|661|677|694|705|712|723|733|746|758|774|795|804|816|826|835|850|857|863|885|901|908|919|942|954|962|974|985,Any BOP (all 67): they ask about independence but their metadata does not say so
+insecurity,target,inseguretat ciutadana,seguretat pública|victimització|delinqüència|delictes|policia,336|161|62|162|46,Enquesta de seguretat pública de Catalunya and victimisation surveys
+rent,target,lloguer,habitatge|accés a l'habitatge|preu de l'habitatge|condicions de vida|vivienda,1125,Actituds i preferències envers l'habitatge 2025
+food,target,seguretat dels aliments,seguretat alimentària|alimentació|food safety|consum d'aliments,1039|808|757|745|109,Baròmetres de seguretat alimentària
+accidents,target,accidents a casa,accidents domèstics|prevenció d'accidents a la llar|seguretat a la llar,232|233,Accidents als habitatges / a la llar 2002
+language,target,parlar català,usos lingüístics|llengua catalana|ús del català|sociolingüística|coneixement del català,312|224|306/45|124,Language-use surveys
+conspiracy,control,teories de la conspiració,conspiracions|desinformació|postveritat|fake news,1143,Already found by the query (review A3)
+vote,control,intenció de vot,enquesta electoral|eleccions al Parlament|Baròmetre d'Opinió Política|comportament electoral,1092|992|1169|1167|1145|1126|1119,Electoral surveys and BOPs
+bop2025,control,BOP 2025,,1145|1126|1119,Exact search: no alternatives
+corruption,control,corrupció,corrupció política|transparència|integritat pública,1116|1043|1042|909,Corruption barometer
+immigration,control,immigració,immigrants|migracions|integració|diversitat cultural,141|154|203|206|209|275|277|278|306/2|317|357|424|54|638|655|73|74,Any study with immigration or migration in its title
+mental,control,salut mental,benestar emocional|salut psicològica|atenció psiquiàtrica,1023|353|370|433|591|715|830|925|930,Any study that mentions mental health in its title or objectives or summary

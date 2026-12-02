@@ -75,13 +75,13 @@ analysis_arguments <- function() {
 tool_search_studies <- function(query = NULL, collection = NULL, descriptor = NULL, year_from = NULL,
                                 year_to = NULL, methodology = NULL, has_microdata = NULL,
                                 ceo_own_only = FALSE, promoter = NULL, order = NULL,
-                                limit = 20, offset = 0) {
+                                limit = 20, offset = 0, alternative_queries = NULL) {
   run_tool({
     limit <- max(1, min(as.integer(limit), 100))
     offset <- max(0, as.integer(offset))
     local <- local_search(
       query, collection, descriptor, year_from, year_to, methodology, has_microdata, ceo_own_only, promoter,
-      order = order, limit = limit, offset = offset
+      order = order, limit = limit, offset = offset, alternative_queries = alternative_queries
     )
     if (!is.null(local)) {
       return(c(local, list(source = REGISTRY_PUBLIC_URL)))
@@ -102,6 +102,9 @@ tool_search_studies <- function(query = NULL, collection = NULL, descriptor = NU
       search = list(mode = "register API, literal match (the local copy of the register could not be loaded): accents and word forms must match exactly"),
       source = REGISTRY_PUBLIC_URL
     )
+    if (length(unlist(alternative_queries))) {
+      out$search$alternative_queries <- "ignored: only the local copy of the register can combine several queries; search them one by one"
+    }
     if (!is.na(total) && offset + length(studies) < total) out$next_offset <- offset + length(studies)
     if (identical(total, 0L)) out$note <- NO_RESULTS_NOTE
     out
@@ -314,7 +317,9 @@ ceo_tools <- function() {
         "Generalitat de Catalunya): metadata for every registered opinion study, with links to its",
         "documents and, where published, its anonymised microdata. The search covers study titles,",
         "objectives, summaries and descriptors (not individual questions); it ignores accents and word",
-        "endings and adds Catalan, Spanish and English synonyms. No match does not mean a topic was never",
+        "endings and adds Catalan, Spanish and English synonyms. The matching is by words, not by meaning:",
+        "for a topic, pass alternative_queries with other ways the register may describe it. Each result's",
+        "found_by lists the queries that found it. No match does not mean a topic was never",
         "asked: omnibus, barometer and panel studies hold questions on many topics; search the merged files'",
         "variables with ceo_list_variables(reos=[\"all_merged\"]).", WORKFLOW
       ),
@@ -322,6 +327,14 @@ ceo_tools <- function() {
         query = ellmer::type_string(paste(
           "Words to search, in Catalan, Spanish or English, e.g. \"independència\", \"vivienda\",",
           "\"climate change\", \"BOP 2025\"."
+        ), required = FALSE),
+        alternative_queries = ellmer::type_array(ellmer::type_string(), paste(
+          "Up to 6 reformulations of the query, searched as well; studies found by several rank higher.",
+          "Use them for any topical search: synonyms, broader and narrower terms, related concepts, and the",
+          "study series that usually ask about the topic, mostly in Catalan, the language of the register.",
+          "E.g. for \"racisme\": [\"discriminació\", \"xenofòbia\", \"immigració\", \"convivència\"];",
+          "for \"independència\": [\"Baròmetre d'Opinió Política\", \"relacions Catalunya Espanya\", \"autodeterminació\"].",
+          "Not needed for exact searches such as \"BOP 2025\"."
         ), required = FALSE),
         collection = ellmer::type_string(paste(
           "CEO collection: Baròmetres (BOP), Òmnibus, Sociopolítics, Informes, Valoracions del Govern, Debats,",

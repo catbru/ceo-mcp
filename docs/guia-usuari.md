@@ -266,11 +266,14 @@ La cerca es fa sobre una còpia local del registre sencer (uns 2 MB), que el ser
 
 Les paraules escrites puntuen més que els sinònims, i els resultats s'ordenen per rellevància. El camp `search.interpreted_as` del resultat mostra com s'ha interpretat la consulta.
 
+**Consultes alternatives.** La cerca compara paraules, no significats: `racisme` no troba l'"Enquesta sobre les discriminacions a Catalunya", i `independència` no troba els Baròmetres d'Opinió Política, que en pregunten però no ho diuen a la seva descripció. Per això l'assistent pot enviar, a més de la consulta, fins a sis reformulacions (`alternative_queries`): sinònims, termes més amplis o més concrets, conceptes relacionats i les sèries d'estudis que solen tractar el tema. Cada consulta es busca per separat i els resultats es combinen: puja l'estudi que troben diverses consultes, i una consulta que troba pocs estudis pesa més que una que en troba molts. Les alternatives es busquen sense els sinònims del servidor, perquè ja són l'expansió que fa l'assistent. Cada resultat porta `found_by`, amb les consultes que l'han trobat.
+
 **Important:** la cerca arriba fins a l'estudi, no fins a cada pregunta. Que una cerca no trobi res no vol dir que el tema no s'hagi preguntat mai: els Baròmetres, els òmnibus i el panel inclouen preguntes de molts temes que no surten a la seva descripció. En aquest cas, busqueu la pregunta dins dels fitxers acumulats amb `ceo_list_variables` (vegeu l'[apartat 6.5](#65-ceo_list_variables-buscar-variables)).
 
 | Paràmetre | Què fa |
 |---|---|
 | `query` | Paraules a buscar, en català, castellà o anglès (`"habitatge"`, `"independència"`, `"climate change"`, `"BOP 2025"`). |
+| `alternative_queries` | Fins a sis reformulacions de la consulta, que també es busquen (`["discriminació", "xenofòbia", "immigració"]`). Útils per a cerques per tema; no calen per a cerques exactes com `"BOP 2025"`. |
 | `collection` | Col·lecció del CEO: Baròmetres, Òmnibus, Sociopolítics, Informes, Valoracions del Govern, Debats, Valors, Metodològic, Longitudinals o Resta d'estudis de la Generalitat. No distingeix accents ni majúscules; `"bop"` equival a Baròmetres i `"resta"` a la darrera. |
 | `descriptor` | Àrea temàtica (`"Política"`, `"Salut"`, `"Educació"`). No distingeix accents. Atenció: els estudis registrats des del 2025 no tenen descriptor, i aquest filtre no els troba. |
 | `year_from`, `year_to` | Anys del treball de camp, tots dos inclosos. |
@@ -332,6 +335,24 @@ La mateixa consulta en castellà, `{"query": "vivienda", "has_microdata": true, 
   "interpreted_as": [{"term": "vivienda", "also_matches": ["habitatge", "housing", "lloguer", "alquiler"]}]
 }
 ```
+
+**Exemple amb consultes alternatives.** *"Hi ha enquestes sobre racisme?"* Sola, la consulta `racisme` només troba un estudi de 1999. Amb alternatives:
+
+```json
+{"query": "racisme", "alternative_queries": ["discriminació", "xenofòbia", "immigració", "convivència", "diversitat"], "limit": 4}
+```
+
+```json
+"studies": [
+  {"reo": "317", "title": "Els ajuntaments i la immigració. 1999", "score": 1.55, "found_by": ["racisme", "immigració"]},
+  {"reo": "213", "title": "Enquesta: \"Cap a una Catalunya plural: la societat catalana en un futur intercultural\". Novembre 2000",
+   "score": 0.87, "found_by": ["immigració", "convivència", "diversitat"]},
+  {"reo": "1113", "title": "Enquesta sobre les discriminacions a Catalunya. 2023", "score": 0.81, "found_by": ["discriminació"]},
+  {"reo": "1010", "title": "Enquesta metodològica i d'actituds sociopolítiques. 2021", "score": 0.74, "found_by": ["discriminació"]}
+]
+```
+
+`search.queries` diu quants estudis ha trobat cada consulta (`racisme`, 1; `discriminació`, 4; `xenofòbia`, cap; `immigració`, 25...).
 
 **Exemple sense resultats.** Quan no hi ha cap coincidència, el resultat porta una nota (`note`) que recorda que la cerca és a nivell d'estudi i proposa alternatives: termes més amplis, menys filtres o la cerca de variables als fitxers acumulats.
 

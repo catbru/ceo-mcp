@@ -148,13 +148,15 @@ stem_scores <- function(index, s) {
 #' Split a query into concepts: synonym groups found in it, then single words.
 #'
 #' Each concept is a list of alternative phrases, each a vector of stems.
-query_concepts <- function(query) {
+query_concepts <- function(query, synonyms = TRUE) {
   q <- stems(query)
   used <- rep(FALSE, length(q))
   concepts <- list()
-  phrases <- unlist(lapply(seq_along(SEARCH_SYNONYMS), function(g) {
-    lapply(SEARCH_SYNONYMS[[g]], function(p) list(group = g, text = p, stems = stems(p)))
-  }), recursive = FALSE)
+  phrases <- if (synonyms) {
+    unlist(lapply(seq_along(SEARCH_SYNONYMS), function(g) {
+      lapply(SEARCH_SYNONYMS[[g]], function(p) list(group = g, text = p, stems = stems(p)))
+    }), recursive = FALSE)
+  }
   phrases <- phrases[order(-vapply(phrases, function(p) length(p$stems), integer(1)))]
   for (p in phrases) {
     k <- length(p$stems)
@@ -233,10 +235,56 @@ NO_RESULTS_NOTE <- paste(
   "ceo_list_variables(reos=[\"all_merged\"], search=...)."
 )
 
+# Alternative queries: reformulations sent by the assistant (synonyms, broader
+# or related terms, names of study series), which supply the semantic matching
+# that a lexical search lacks. Each query is ranked on its own and the rankings
+# are combined by reciprocal rank fusion, so that studies found by several
+# formulations rise. A small constant keeps the top of each ranking decisive,
+# and each query is weighted by its specificity (an IDF-like weight), so that
+# "transició energètica" (one study) counts more than "medi ambient" (dozens).
+# dev/search-benchmark measures the effect on the real register.
+MAX_ALTERNATIVE_QUERIES <- 6
+RRF_K <- 10
+
+# The query and its alternatives, without empty ones or repeats (same stems).
+search_queries <- function(query = NULL, alternatives = NULL) {
+  queries <- as.character(c(query, unlist(alternatives)))
+  queries <- queries[!is.na(queries)]
+  key <- vapply(queries, function(q) paste(stems(q), collapse = " "), character(1), USE.NAMES = FALSE)
+  queries <- queries[nzchar(key) & !duplicated(key)]
+  utils::head(queries, 1 + MAX_ALTERNATIVE_QUERIES)
+}
+
+# Score of every study for one query, and whether it matched all its terms.
+score_query <- function(index, query, synonyms = TRUE) {
+  concepts <- query_concepts(query, synonyms)
+  scores <- lapply(concepts, function(c) concept_scores(index, c))
+  list(concepts = concepts, score = Reduce(`+`, scores), all_terms = Reduce(`&`, lapply(scores, `>`, 0)))
+}
+
+interpreted_as <- function(concepts) lapply(concepts, function(c) compact(list(term = c$text, also_matches = c$alternatives)))
+
+# Fuse the rankings of several queries. Within a query, tied studies share a
+# rank; each query adds (K + 1) / (K + rank), which is 1 for its best studies.
+fuse_queries <- function(runs, keep) {
+  full <- any(vapply(runs, function(r) any(keep & r$all_terms), logical(1)))
+  found <- matrix(FALSE, length(keep), length(runs))
+  score <- rep(0, length(keep))
+  for (i in seq_along(runs)) {
+    hit <- keep & (if (full) runs[[i]]$all_terms else runs[[i]]$score > 0)
+    if (!any(hit)) next
+    rank <- rank(-runs[[i]]$score[hit], ties.method = "min")
+    specificity <- log1p(sum(keep) / sum(hit)) / log1p(sum(keep))
+    score[hit] <- score[hit] + specificity * (RRF_K + 1) / (RRF_K + rank)
+    found[hit, i] <- TRUE
+  }
+  list(score = score, found = found, full = full)
+}
+
 #' Search the local copy of the register. Returns NULL if it is unavailable.
 local_search <- function(query = NULL, collection = NULL, descriptor = NULL, year_from = NULL, year_to = NULL,
                          methodology = NULL, has_microdata = NULL, ceo_own_only = FALSE, promoter = NULL,
-                         order = NULL, limit = 20, offset = 0) {
+                         order = NULL, limit = 20, offset = 0, alternative_queries = NULL) {
   index <- register_index()
   if (is.null(index)) {
     return(NULL)
@@ -245,20 +293,42 @@ local_search <- function(query = NULL, collection = NULL, descriptor = NULL, yea
   keep <- filter_studies(studies, collection, descriptor, year_from, year_to, methodology, has_microdata, ceo_own_only, promoter)
   score <- rep(0, length(studies))
   search <- list(mode = "local copy of the register (accent- and word-form-insensitive, with synonyms)")
-  has_query <- !is.null(query) && length(search_tokens(query)) > 0
-  if (has_query) {
-    concepts <- query_concepts(query)
-    scores <- lapply(concepts, function(c) concept_scores(index, c))
-    all_terms <- Reduce(`&`, lapply(scores, `>`, 0))
-    score <- Reduce(`+`, scores)
-    if (any(keep & all_terms)) {
-      keep <- keep & all_terms
+  queries <- search_queries(query, alternative_queries)
+  has_query <- length(queries) > 0
+  found <- NULL
+  if (length(queries) == 1) {
+    run <- score_query(index, queries)
+    score <- run$score
+    if (any(keep & run$all_terms)) {
+      keep <- keep & run$all_terms
       search$matched <- "all terms"
     } else {
       keep <- keep & score > 0
       search$matched <- "some terms (no study matched all of them)"
     }
-    search$interpreted_as <- lapply(concepts, function(c) compact(list(term = c$text, also_matches = c$alternatives)))
+    search$interpreted_as <- interpreted_as(run$concepts)
+  } else if (length(queries) > 1) {
+    # The alternatives are the assistant's own expansion: searched without the
+    # built-in synonyms, which would turn them all into the same ranking.
+    has_own_query <- length(stems(query)) > 0
+    runs <- lapply(seq_along(queries), function(i) score_query(index, queries[[i]], synonyms = i == 1 && has_own_query))
+    fused <- fuse_queries(runs, keep)
+    score <- fused$score
+    found <- fused$found
+    keep <- keep & score > 0
+    search$mode <- paste(
+      "local copy of the register (accent- and word-form-insensitive). The query (with synonyms) and each",
+      "alternative (without them) are ranked separately and combined by reciprocal rank fusion, each weighted",
+      "by how few studies it matches; found_by lists the queries that found each study"
+    )
+    search$matched <- if (fused$full) {
+      "all terms of at least one query"
+    } else {
+      "some terms (no study matched all the terms of any query)"
+    }
+    search$queries <- lapply(seq_along(runs), function(i) {
+      list(query = queries[[i]], matches = sum(found[, i]), interpreted_as = interpreted_as(runs[[i]]$concepts))
+    })
   }
   order <- order %||% if (has_query) "relevance" else "newest"
   registered <- vapply(studies, function(s) s$date_registered %||% "", character(1))
@@ -274,6 +344,7 @@ local_search <- function(query = NULL, collection = NULL, descriptor = NULL, yea
   rows <- lapply(page, function(i) {
     row <- summary_row(studies[[i]])
     if (has_query) row$score <- round(score[i], 2)
+    if (!is.null(found)) row$found_by <- queries[found[i, ]]
     row
   })
   out <- list(total_matches = total, returned = length(rows), offset = offset, order = order, studies = rows, search = search)
