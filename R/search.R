@@ -1,0 +1,283 @@
+# Study search over a local copy of the register.
+#
+# The Socrata API matches text literally: "independencia" does not find
+# "independència", nor "climatic" "climàtica". The whole register is about
+# 2 MB, so it is kept on disk (refreshed with the register TTL) and searched
+# here, ignoring accents and case, matching word forms through a light
+# Catalan/Spanish stemmer, and expanding a few synonyms in Catalan, Spanish
+# and English. The search covers study titles, objectives, summaries,
+# descriptors, collections and promoters, not individual questions.
+
+SEARCH_FIELD_WEIGHTS <- c(title = 3, descriptors = 2, objectives = 1, summary = 1, collection = 1, promoter = 0.5)
+
+STOPWORDS <- c(
+  "de", "del", "dels", "la", "el", "els", "les", "l", "d", "i", "a", "en", "per", "amb", "que", "un", "una",
+  "uns", "unes", "al", "als", "o", "y", "e", "los", "las", "lo", "por", "para", "con", "se", "es", "sobre",
+  "the", "of", "and", "in", "on", "to", "for", "about", "s"
+)
+
+# Suffixes stripped from accent-free words, longest first. A stem keeps at least four letters.
+STEM_SUFFIXES <- c(
+  "acions", "icions", "aments", "encies", "ancies", "iques", "itats", "istes", "ismes", "ament", "encia", "ancia",
+  "cions", "itat", "ista", "isme", "acio", "icio", "ives", "ques", "ions", "cio", "ius", "iva", "ica", "ics",
+  "io", "ic", "es", "s", "a", "e", "o"
+)
+STEM_SUFFIXES <- STEM_SUFFIXES[order(-nchar(STEM_SUFFIXES))]
+
+search_tokens <- function(text) {
+  if (is.null(text) || !length(text) || is.na(text)) {
+    return(character())
+  }
+  words <- strsplit(gsub("[^a-z0-9]+", " ", normalise_text_keep_length(paste(text, collapse = " ")), perl = TRUE), " ", fixed = TRUE)[[1]]
+  words[nzchar(words) & !words %in% STOPWORDS]
+}
+
+stem_word <- function(word) {
+  for (suffix in STEM_SUFFIXES) {
+    if (endsWith(word, suffix) && nchar(word) - nchar(suffix) >= 4) {
+      return(substr(word, 1, nchar(word) - nchar(suffix)))
+    }
+  }
+  word
+}
+
+stems <- function(text) vapply(search_tokens(text), stem_word, character(1), USE.NAMES = FALSE)
+
+#' Which stems of `vocab` match the query stem `s`.
+#'
+#' Short stems must match exactly. Longer ones match when they share a prefix
+#' of at least five letters covering 80% of the shorter stem, so that
+#' "conspir" (conspiració) matches "conspirat" (conspiratives) and "independ"
+#' matches "independent", but "habitatg" does not match "habitant".
+stem_matches <- function(s, vocab) {
+  if (nchar(s) < 5) {
+    return(vocab == s)
+  }
+  common <- integer(length(vocab))
+  for (j in seq_len(nchar(s))) {
+    same <- common == j - 1L & substr(vocab, j, j) == substr(s, j, j)
+    common[same] <- j
+  }
+  shorter <- pmin(nchar(vocab), nchar(s))
+  vocab == s | (common >= 5 & common >= ceiling(0.8 * shorter))
+}
+
+#' The register as an in-memory index, from the disk copy or the API.
+#'
+#' Returns NULL when neither is available, so that callers can fall back to
+#' querying the API.
+register_index <- function() {
+  hit <- .register$index
+  if (!is.null(hit) && hit$expires > Sys.time()) {
+    return(hit$value)
+  }
+  path <- file.path(cache_dir(), "register.json")
+  fresh <- file.exists(path) && as.numeric(Sys.time()) - as.numeric(file.mtime(path)) < registry_ttl()
+  rows <- if (fresh) tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+  if (!length(rows)) {
+    rows <- tryCatch(http_get_json(REGISTRY_RESOURCE_URL, list(`$limit` = 50000, `$order` = "reo")), error = function(e) NULL)
+    if (length(rows)) {
+      dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+      tmp <- paste0(path, ".part")
+      writeLines(jsonlite::toJSON(rows, auto_unbox = TRUE, null = "null", digits = NA), tmp, useBytes = TRUE)
+      file.rename(tmp, path)
+    } else if (file.exists(path)) {
+      rows <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+    }
+  }
+  if (!length(rows)) {
+    return(NULL)
+  }
+  index <- build_index(rows)
+  .register$index <- list(value = index, expires = Sys.time() + registry_ttl())
+  index
+}
+
+build_index <- function(rows) {
+  studies <- lapply(rows, study_from_record)
+  tokens <- list()
+  study <- list()
+  field_id <- list()
+  for (field in names(SEARCH_FIELD_WEIGHTS)) {
+    texts <- vapply(studies, function(s) s[[field]] %||% "", character(1))
+    words <- strsplit(gsub("[^a-z0-9]+", " ", normalise_text_keep_length(texts), perl = TRUE), " ", fixed = TRUE)
+    field_tokens <- lapply(words, function(w) unique(w[nzchar(w) & !w %in% STOPWORDS]))
+    tokens[[field]] <- unlist(field_tokens, use.names = FALSE)
+    study[[field]] <- rep(seq_along(studies), lengths(field_tokens))
+    field_id[[field]] <- rep(match(field, names(SEARCH_FIELD_WEIGHTS)), length(tokens[[field]]))
+  }
+  tokens <- unlist(tokens, use.names = FALSE)
+  study <- unlist(study, use.names = FALSE)
+  field_id <- unlist(field_id, use.names = FALSE)
+  weight <- unname(SEARCH_FIELD_WEIGHTS[field_id])
+  # Each distinct word is stemmed once.
+  words <- unique(tokens)
+  stem <- vapply(words, stem_word, character(1), USE.NAMES = FALSE)[match(tokens, words)]
+  # One weight per stem and study: the sum over the fields it appears in,
+  # counting each field once.
+  unique_pairs <- !duplicated(data.frame(stem, study, field_id))
+  key <- paste(stem, study, sep = "\r")[unique_pairs]
+  summed <- rowsum(weight[unique_pairs], key, reorder = FALSE)
+  parts <- strsplit(rownames(summed), "\r", fixed = TRUE)
+  postings <- data.frame(
+    stem = vapply(parts, `[`, character(1), 1),
+    study = as.integer(vapply(parts, `[`, character(1), 2)),
+    weight = summed[, 1]
+  )
+  list(studies = studies, postings = postings, vocab = unique(postings$stem), built = Sys.time())
+}
+
+PREFIX_WEIGHT <- 0.7
+SYNONYM_WEIGHT <- 0.4
+
+# Score of each study for one stem: the weight of its best matching vocabulary
+# stem, with matches by prefix counting less than the same stem.
+stem_scores <- function(index, s) {
+  matched <- index$vocab[stem_matches(s, index$vocab)]
+  scores <- numeric(length(index$studies))
+  if (!length(matched)) {
+    return(scores)
+  }
+  hits <- index$postings[index$postings$stem %in% matched, ]
+  factor <- ifelse(hits$stem == s, 1, PREFIX_WEIGHT)
+  best <- tapply(hits$weight * factor, hits$study, max)
+  scores[as.integer(names(best))] <- best
+  scores
+}
+
+#' Split a query into concepts: synonym groups found in it, then single words.
+#'
+#' Each concept is a list of alternative phrases, each a vector of stems.
+query_concepts <- function(query) {
+  q <- stems(query)
+  used <- rep(FALSE, length(q))
+  concepts <- list()
+  phrases <- unlist(lapply(seq_along(SEARCH_SYNONYMS), function(g) {
+    lapply(SEARCH_SYNONYMS[[g]], function(p) list(group = g, text = p, stems = stems(p)))
+  }), recursive = FALSE)
+  phrases <- phrases[order(-vapply(phrases, function(p) length(p$stems), integer(1)))]
+  for (p in phrases) {
+    k <- length(p$stems)
+    if (!k || k > length(q)) next
+    for (start in seq_len(length(q) - k + 1)) {
+      pos <- start:(start + k - 1)
+      if (any(used[pos])) next
+      if (all(mapply(function(a, b) stem_matches(a, b), q[pos], p$stems))) {
+        used[pos] <- TRUE
+        # The words as typed come first; synonyms count for less.
+        concepts[[length(concepts) + 1]] <- list(
+          text = paste(search_tokens(query)[pos], collapse = " "),
+          alternatives = setdiff(SEARCH_SYNONYMS[[p$group]], p$text),
+          phrases = c(list(q[pos]), lapply(setdiff(SEARCH_SYNONYMS[[p$group]], p$text), stems))
+        )
+        break
+      }
+    }
+  }
+  for (i in which(!used)) {
+    concepts[[length(concepts) + 1]] <- list(text = search_tokens(query)[i], alternatives = NULL, phrases = list(q[i]))
+  }
+  concepts
+}
+
+# Score of each study for one concept: its best phrase, where every stem of a
+# phrase must match. A phrase scores the mean weight of its stems, so that
+# long synonyms do not outrank the words searched for.
+concept_scores <- function(index, concept) {
+  best <- numeric(length(index$studies))
+  for (k in seq_along(concept$phrases)) {
+    parts <- lapply(concept$phrases[[k]], function(s) stem_scores(index, s))
+    score <- Reduce(`+`, parts) / length(parts) * Reduce(`&`, lapply(parts, `>`, 0))
+    best <- pmax(best, score * if (k == 1) 1 else SYNONYM_WEIGHT)
+  }
+  best
+}
+
+study_year <- function(s) {
+  date <- s$fieldwork_start %||% s$date_registered
+  if (is.null(date)) NA_integer_ else as.integer(substr(date, 1, 4))
+}
+
+# The register's filters, applied to the local copy.
+filter_studies <- function(studies, collection = NULL, descriptor = NULL, year_from = NULL, year_to = NULL,
+                           methodology = NULL, has_microdata = NULL, ceo_own_only = FALSE, promoter = NULL) {
+  keep <- rep(TRUE, length(studies))
+  field <- function(name) vapply(studies, function(s) s[[name]] %||% NA_character_, character(1))
+  contains <- function(values, needle) !is.na(values) & grepl(normalise_text(needle), normalise_text(values), fixed = TRUE)
+  if (!is.null(collection)) {
+    matched <- match_collection(collection)
+    values <- field("collection")
+    keep <- keep & (if (!is.null(matched)) values %in% matched else contains(values, collection))
+  }
+  if (isTRUE(ceo_own_only)) keep <- keep & field("collection") %in% KNOWN_COLLECTIONS[!startsWith(KNOWN_COLLECTIONS, "Resta")]
+  if (!is.null(descriptor)) keep <- keep & contains(field("descriptors"), descriptor)
+  if (!is.null(promoter)) keep <- keep & contains(field("promoter"), promoter)
+  if (!is.null(methodology)) {
+    m <- normalise_text(methodology)
+    m <- c(quantitative = "quantitativa", qualitative = "qualitativa", mixed = "mixta")[m] %|na|% m
+    keep <- keep & normalise_text(field("methodology")) %in% m
+  }
+  if (!is.null(has_microdata)) keep <- keep & vapply(studies, `[[`, logical(1), "has_microdata") == has_microdata
+  years <- vapply(studies, study_year, integer(1))
+  if (!is.null(year_from)) keep <- keep & !is.na(years) & years >= as.integer(year_from)
+  if (!is.null(year_to)) keep <- keep & !is.na(years) & years <= as.integer(year_to)
+  keep
+}
+
+NO_RESULTS_NOTE <- paste(
+  "No study matched. The search covers study titles, objectives, summaries and descriptors, not individual",
+  "questions; it ignores accents and word endings and adds some Catalan, Spanish and English synonyms.",
+  "No result here does not mean the topic was never asked: omnibus, barometer and panel studies contain",
+  "questions on many topics. Try broader or alternative terms, remove filters (descriptors are empty for",
+  "studies registered since 2025), or search the questions of the merged files with",
+  "ceo_list_variables(reos=[\"all_merged\"], search=...)."
+)
+
+#' Search the local copy of the register. Returns NULL if it is unavailable.
+local_search <- function(query = NULL, collection = NULL, descriptor = NULL, year_from = NULL, year_to = NULL,
+                         methodology = NULL, has_microdata = NULL, ceo_own_only = FALSE, promoter = NULL,
+                         order = NULL, limit = 20, offset = 0) {
+  index <- register_index()
+  if (is.null(index)) {
+    return(NULL)
+  }
+  studies <- index$studies
+  keep <- filter_studies(studies, collection, descriptor, year_from, year_to, methodology, has_microdata, ceo_own_only, promoter)
+  score <- rep(0, length(studies))
+  search <- list(mode = "local copy of the register (accent- and word-form-insensitive, with synonyms)")
+  has_query <- !is.null(query) && length(search_tokens(query)) > 0
+  if (has_query) {
+    concepts <- query_concepts(query)
+    scores <- lapply(concepts, function(c) concept_scores(index, c))
+    all_terms <- Reduce(`&`, lapply(scores, `>`, 0))
+    score <- Reduce(`+`, scores)
+    if (any(keep & all_terms)) {
+      keep <- keep & all_terms
+      search$matched <- "all terms"
+    } else {
+      keep <- keep & score > 0
+      search$matched <- "some terms (no study matched all of them)"
+    }
+    search$interpreted_as <- lapply(concepts, function(c) compact(list(term = c$text, also_matches = c$alternatives)))
+  }
+  order <- order %||% if (has_query) "relevance" else "newest"
+  registered <- vapply(studies, function(s) s$date_registered %||% "", character(1))
+  reo <- suppressWarnings(as.numeric(vapply(studies, `[[`, character(1), "reo")))
+  idx <- which(keep)
+  idx <- idx[switch(order,
+    relevance = base::order(-score[idx], -rank(registered)[idx], -reo[idx]),
+    oldest = base::order(registered[idx], reo[idx]),
+    base::order(-rank(registered)[idx], reo[idx])
+  )]
+  total <- length(idx)
+  page <- utils::head(if (offset > 0) idx[-seq_len(offset)] else idx, limit)
+  rows <- lapply(page, function(i) {
+    row <- summary_row(studies[[i]])
+    if (has_query) row$score <- round(score[i], 2)
+    row
+  })
+  out <- list(total_matches = total, returned = length(rows), offset = offset, order = order, studies = rows, search = search)
+  if (offset + length(rows) < total) out$next_offset <- offset + length(rows)
+  if (!total) out$note <- NO_RESULTS_NOTE
+  out
+}

@@ -13,7 +13,9 @@ test_that("the workflow runs from search to analysis", {
   local_fake_network()
   res <- ceomcp:::tool_search_studies(has_microdata = TRUE, limit = 5)
   expect_equal(res$studies[[1]]$reo, "9999")
-  expect_equal(res$total_matches, 4)
+  # Only the synthetic study has microdata.
+  expect_equal(res$total_matches, 1)
+  expect_match(res$search$mode, "local copy")
 
   res <- ceomcp:::tool_get_study(c("REO9999", "50"))
   expect_equal(vapply(res$studies, `[[`, "", "reo"), c("9999", "50"))

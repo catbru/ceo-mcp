@@ -69,11 +69,20 @@ analysis_arguments <- function() {
 
 tool_search_studies <- function(query = NULL, collection = NULL, descriptor = NULL, year_from = NULL,
                                 year_to = NULL, methodology = NULL, has_microdata = NULL,
-                                ceo_own_only = FALSE, promoter = NULL, order = "newest",
+                                ceo_own_only = FALSE, promoter = NULL, order = NULL,
                                 limit = 20, offset = 0) {
   run_tool({
     limit <- max(1, min(as.integer(limit), 100))
     offset <- max(0, as.integer(offset))
+    local <- local_search(
+      query, collection, descriptor, year_from, year_to, methodology, has_microdata, ceo_own_only, promoter,
+      order = order, limit = limit, offset = offset
+    )
+    if (!is.null(local)) {
+      return(c(local, list(source = REGISTRY_PUBLIC_URL)))
+    }
+    # Without the local copy, the API's literal search is the fallback.
+    if (is.null(order) || identical(order, "relevance")) order <- "newest"
     base <- build_search_query(query, collection, descriptor, year_from, year_to, methodology, has_microdata, ceo_own_only, promoter)
     rows <- register_query(c(base, list(
       `$select` = SEARCH_FIELDS,
@@ -83,8 +92,13 @@ tool_search_studies <- function(query = NULL, collection = NULL, descriptor = NU
     count <- register_query(c(base, list(`$select` = "count(reo) AS n")))
     total <- if (length(count)) as.integer(count[[1]]$n) else NA_integer_
     studies <- lapply(rows, function(r) summary_row(study_from_record(r)))
-    out <- list(total_matches = total, returned = length(studies), offset = offset, studies = studies, query = base, source = REGISTRY_PUBLIC_URL)
+    out <- list(
+      total_matches = total, returned = length(studies), offset = offset, studies = studies, query = base,
+      search = list(mode = "register API, literal match (the local copy of the register could not be loaded): accents and word forms must match exactly"),
+      source = REGISTRY_PUBLIC_URL
+    )
     if (!is.na(total) && offset + length(studies) < total) out$next_offset <- offset + length(studies)
+    if (identical(total, 0L)) out$note <- NO_RESULTS_NOTE
     out
   })
 }
@@ -244,10 +258,17 @@ ceo_tools <- function() {
       paste(
         "Search the Registre d'Estudis d'Opinió (REO) of the Centre d'Estudis d'Opinió (CEO,",
         "Generalitat de Catalunya): metadata for every registered opinion study, with links to its",
-        "documents and, where published, its anonymised microdata.", WORKFLOW
+        "documents and, where published, its anonymised microdata. The search covers study titles,",
+        "objectives, summaries and descriptors (not individual questions); it ignores accents and word",
+        "endings and adds Catalan, Spanish and English synonyms. No match does not mean a topic was never",
+        "asked: omnibus, barometer and panel studies hold questions on many topics; search the merged files'",
+        "variables with ceo_list_variables(reos=[\"all_merged\"]).", WORKFLOW
       ),
       list(
-        query = ellmer::type_string("Full-text search over all fields, e.g. \"independència\", \"habitatge\", \"BOP 2025\".", required = FALSE),
+        query = ellmer::type_string(paste(
+          "Words to search, in Catalan, Spanish or English, e.g. \"independència\", \"vivienda\",",
+          "\"climate change\", \"BOP 2025\"."
+        ), required = FALSE),
         collection = ellmer::type_string(paste(
           "CEO collection: Baròmetres (BOP), Òmnibus, Sociopolítics, Informes, Valoracions del Govern, Debats,",
           "Valors, Metodològic, Longitudinals, or \"Resta d'estudis de la Generalitat\". Accents and case are ignored."
@@ -259,7 +280,11 @@ ceo_tools <- function() {
         has_microdata = ellmer::type_boolean("true to return only studies with downloadable microdata.", required = FALSE),
         ceo_own_only = ellmer::type_boolean("true to exclude studies commissioned by other Generalitat units.", required = FALSE),
         promoter = ellmer::type_string("Substring of the promoting department or unit.", required = FALSE),
-        order = ellmer::type_enum(c("newest", "oldest"), "Order by registration date (default newest).", required = FALSE),
+        order = ellmer::type_enum(
+          c("relevance", "newest", "oldest"),
+          "Order of results: relevance (default with a query), or registration date (default newest).",
+          required = FALSE
+        ),
         limit = ellmer::type_integer("Maximum results, 1 to 100 (default 20).", required = FALSE),
         offset = ellmer::type_integer("Offset for pagination.", required = FALSE)
       )
