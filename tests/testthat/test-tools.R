@@ -5,7 +5,7 @@ test_that("every tool is defined", {
   expect_setequal(names, c(
     "ceo_search_studies", "ceo_get_study", "ceo_read_document", "ceo_list_merged_datasets",
     "ceo_list_variables", "ceo_describe_variables", "ceo_frequencies", "ceo_crosstab",
-    "ceo_summarize", "ceo_trend", "ceo_loaded_datasets", "ceo_panel_change"
+    "ceo_summarize", "ceo_trend", "ceo_loaded_datasets", "ceo_compare", "ceo_panel_change"
   ))
 })
 
@@ -98,6 +98,20 @@ test_that("variables are searched across downloaded merged files only", {
   expect_equal(net$downloads, 1)
 })
 
+test_that("new analysis tools run through the tool layer", {
+  local_fake_network()
+  res <- ceomcp:::tool_compare("9999", "P29", "SEXE", codes = "1")
+  expect_length(res$groups, 2)
+  expect_equal(res$differences[[1]]$reference, 1)
+  res <- ceomcp:::tool_summarize("9999", "IDX", index_variables = list("ESQ_DRET", "P29"), drop_dk_na = TRUE)
+  expect_equal(res$variable$name, "IDX")
+  expect_length(res$method$index$items, 2)
+  res <- ceomcp:::tool_panel_change("9999", "P29", "1", "2")
+  expect_match(res@error, "not a panel")
+  res <- ceomcp:::tool_read_document("9999", search = "P29")
+  expect_match(res$tables_warning, "layout")
+})
+
 test_that("a wave missing from the catalogue is found in a merged file in memory", {
   local_fake_network()
   data <- make_panel()
@@ -111,6 +125,18 @@ test_that("a wave missing from the catalogue is found in a merged file in memory
   found <- ceomcp:::merged_containing("1093")
   expect_length(found, 1)
   expect_null(found[[1]]$note)
+})
+
+test_that("trends and panel change run through the tool layer", {
+  local_fake_network()
+  panel <- as_ceo_dataset(make_panel(), "longitudinal", "Panel", merged = TRUE)
+  local_mocked_bindings(load_study = function(reo, file_index = NULL) panel)
+  res <- ceomcp:::tool_trend("longitudinal", "ACORD", drop_dk_na = TRUE)
+  expect_equal(res$waves_without_data, 1118)
+  res <- ceomcp:::tool_panel_change("longitudinal", "CAT_0_10", "1093", "1151")
+  expect_false(is.null(res$mean_change$change))
+  res <- ceomcp:::tool_compare("longitudinal", "CAT_0_10", "REO", statistic = "mean")
+  expect_match(res$method$comparison, "panel")
 })
 
 test_that("vote intention in a merged file points to each wave's report", {

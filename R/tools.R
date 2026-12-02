@@ -11,7 +11,7 @@ WORKFLOW <- paste(
   "weight, base (n), design and confidence level from the 'method' block with any figure.",
   "Labels are in Catalan, as published. The merged files are harmonised by the CEO: the same names",
   "and codes in every wave. For any question about more than one wave of a series, use the merged file",
-  "(ceo_trend); names and codes can differ between single-study files.",
+  "(ceo_trend, ceo_compare with by=\"REO\"); names and codes can differ between single-study files.",
   "Variables ending in _R are recoded versions (grouped categories) of the variable without the suffix;",
   "check which one the published tables use. Missing-value codes labelled \"Valor perdut per ...\"",
   "(1111-9999) are recognised and excluded automatically."
@@ -238,14 +238,32 @@ tool_crosstab <- function(reo, row, column, percent = "column", weight = "auto",
   ))
 }
 
-tool_summarize <- function(reo, variable, by = NULL, weight = "auto", filters = NULL, drop_dk_na = TRUE,
+tool_summarize <- function(reo, variable = NULL, by = NULL, index_variables = NULL, index_reverse = NULL,
+                           index_min_valid = NULL, weight = "auto", filters = NULL, drop_dk_na = TRUE,
                            exclude_codes = NULL, keep_declared_missing = FALSE, cluster = "auto",
                            strata = "auto", conf_level = 0.95, file_index = NULL) {
-  run_tool(svy_mean(
-    load_study(reo, file_index), variable,
-    by = by, conf_level = conf_level, drop_dk_na = drop_dk_na, weight = weight, filters = filters,
-    exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing,
-    cluster = cluster, strata = strata
+  run_tool({
+    index <- if (length(index_variables)) {
+      list(variables = index_variables, reverse = index_reverse, min_valid = index_min_valid, name = variable)
+    }
+    svy_mean(
+      load_study(reo, file_index), if (is.null(index)) variable,
+      by = by, conf_level = conf_level, drop_dk_na = drop_dk_na, index = index, weight = weight,
+      filters = filters, exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing,
+      cluster = cluster, strata = strata
+    )
+  })
+}
+
+tool_compare <- function(reo, variable, by, statistic = "proportion", codes = NULL, groups = NULL,
+                         reference = NULL, weight = "auto", filters = NULL, drop_dk_na = NULL,
+                         exclude_codes = NULL, keep_declared_missing = FALSE, cluster = "auto",
+                         strata = "auto", conf_level = 0.95, file_index = NULL) {
+  run_tool(svy_compare(
+    load_study(reo, file_index), variable, by,
+    statistic = statistic, codes = codes, groups = groups, reference = reference, conf_level = conf_level,
+    drop_dk_na = drop_dk_na, filters = filters, weight = weight, exclude_codes = exclude_codes,
+    keep_declared_missing = keep_declared_missing, cluster = cluster, strata = strata
   ))
 }
 
@@ -401,7 +419,8 @@ ceo_tools <- function() {
       tool_frequencies, "ceo_frequencies",
       paste(
         "Weighted frequency distribution of one variable, with design-based standard errors, confidence",
-        "intervals (logit) and design effects for each category.", WORKFLOW
+        "intervals (logit), design effects and effective sample sizes for each category. For vote-intention",
+        "variables, the result is direct intention, not the CEO's published estimate.", WORKFLOW
       ),
       c(list(variable = ellmer::type_string("Variable name.")), analysis_arguments())
     ),
@@ -409,7 +428,8 @@ ceo_tools <- function() {
       tool_crosstab, "ceo_crosstab",
       paste(
         "Weighted crosstab of two variables with design-based percentages, standard errors and confidence",
-        "intervals for each cell, column bases, and the Rao-Scott test of independence.", WORKFLOW
+        "intervals for each cell, column bases, and the Rao-Scott test of independence. Cells on small bases",
+        "are flagged or suppressed.", WORKFLOW
       ),
       c(
         list(
@@ -424,13 +444,45 @@ ceo_tools <- function() {
       tool_summarize, "ceo_summarize",
       paste(
         "Weighted mean of a numeric variable (e.g. a 0-10 scale) with standard error, confidence interval",
-        "and design effect, optionally by groups with a design-based test that all group means are equal.",
-        "Don't-know and no-answer codes are excluded by default.", WORKFLOW
+        "and design effect, optionally by groups (one to three variables, combined) with a design-based test",
+        "that all group means are equal. Don't-know and no-answer codes are excluded by default, and the",
+        "tool refuses to average codes that are not answers on the scale. With index_variables it averages",
+        "several items per person (an index) before estimating.", WORKFLOW
       ),
       c(
         list(
-          variable = ellmer::type_string("Numeric variable."),
-          by = ellmer::type_string("Optional grouping variable.", required = FALSE)
+          variable = ellmer::type_string("Numeric variable; with index_variables, the name given to the index.", required = FALSE),
+          by = ellmer::type_string("Optional grouping variable, or several separated by commas, e.g. \"SEXE,EDAT_GR\".", required = FALSE),
+          index_variables = ellmer::type_array(
+            ellmer::type_string(), "Variables averaged per person into an index (at least two, on comparable scales).",
+            required = FALSE
+          ),
+          index_reverse = ellmer::type_array(
+            ellmer::type_string(), "Index variables whose scale runs the other way and is mirrored before averaging.",
+            required = FALSE
+          ),
+          index_min_valid = ellmer::type_integer("Valid answers needed for a person to get an index (default: all).", required = FALSE)
+        ),
+        analysis_arguments()
+      )
+    ),
+    tool(
+      tool_compare, "ceo_compare",
+      paste(
+        "Test differences between groups or between waves: the percentage in some categories",
+        "(statistic \"proportion\", with codes) or the mean (statistic \"mean\") in each group of `by`, and",
+        "each group's difference from the reference group with its standard error, confidence interval and",
+        "p-value. With a merged file and by=\"REO\" it compares waves: independent waves, or the panel's",
+        "waves with the person as the cluster. Use it instead of checking whether intervals overlap.", WORKFLOW
+      ),
+      c(
+        list(
+          variable = ellmer::type_string("Variable compared."),
+          by = ellmer::type_string("Grouping variable, e.g. \"SEXE\", or \"REO\" to compare waves of a merged file."),
+          statistic = ellmer::type_enum(c("proportion", "mean"), "Compare the percentage in `codes` (default) or the mean.", required = FALSE),
+          codes = ellmer::type_string("For proportions: the category codes counted, e.g. \"1\" or \"1,2\".", required = FALSE),
+          groups = ellmer::type_string("Only these codes of `by`, e.g. \"1093,1151\".", required = FALSE),
+          reference = ellmer::type_string("Code of the reference group (default the first).", required = FALSE)
         ),
         analysis_arguments()
       )
@@ -466,8 +518,10 @@ ceo_tools <- function() {
       paste(
         "Distribution of one variable in each wave of a merged dataset (e.g. \"bop_presencial\"): for every",
         "wave its REO number, year, month, base, design, and the percentage and confidence interval of each",
-        "category. Waves where the question was not asked are listed separately. Check that wording and",
-        "codes did not change across waves before reading the series as a trend.", WORKFLOW
+        "category. Waves where the question was not asked are listed separately. The merged files are",
+        "harmonised by the CEO, but check the questionnaires for wording or mode changes before reading the",
+        "series as a trend. To test a change between waves use ceo_compare (by=\"REO\") or, in the panel,",
+        "ceo_panel_change.", WORKFLOW
       ),
       c(
         list(
