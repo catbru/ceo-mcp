@@ -22,15 +22,17 @@ Totes les eines són de només lectura.
 
 | Eina | Funció |
 |---|---|
-| `ceo_search_studies` | Cerca al registre per text, col·lecció (Baròmetres, Òmnibus...), descriptor temàtic, anys del treball de camp, metodologia, promotor i disponibilitat de microdades. |
-| `ceo_get_study` | Fitxa completa d'un o més estudis: treball de camp, univers, mostra, error mostral i enllaços a tots els documents i fitxers de microdades. |
-| `ceo_read_document` | Text d'un qüestionari, fitxa tècnica o informe (PDF), pàgina a pàgina, o fragments al voltant d'una expressió. |
-| `ceo_list_merged_datasets` | Els fitxers de microdades acumulades i els seus identificadors. |
-| `ceo_list_variables` | Llista o cerca variables pel nom i l'etiqueta, en un o més estudis o fitxers acumulats. Indica també el pes i les variables de disseny. |
-| `ceo_describe_variables` | Etiquetes de les variables i dels valors, valors perduts declarats i rangs. |
+| `ceo_search_studies` | Cerca al registre per text, col·lecció (Baròmetres, Òmnibus...), descriptor temàtic, anys del treball de camp, metodologia, promotor i disponibilitat de microdades. Cerca sobre una còpia local del registre: ignora els accents i les formes de les paraules, i afegeix sinònims en català, castellà i anglès. Quan no troba res, explica per què. |
+| `ceo_get_study` | Fitxa completa d'un o més estudis: treball de camp, univers, mostra, error mostral, enllaços a tots els documents i fitxers de microdades, i els fitxers acumulats que també contenen l'estudi. |
+| `ceo_read_document` | Text d'un qüestionari, fitxa tècnica, informe (PDF) o taules estadístiques (.xls, .xlsx, .csv), pàgina a pàgina, o fragments al voltant d'una expressió. |
+| `ceo_list_merged_datasets` | Els fitxers de microdades acumulades, llegits del catàleg de dades obertes del CEO (`gp4k-sxxn`): onades, dates, mode d'administració, univers i estat. |
+| `ceo_list_variables` | Llista o cerca variables pel nom i l'etiqueta, en un o més estudis o fitxers acumulats, o en tots els acumulats descarregats alhora (`["all_merged"]`). Indica també el pes, altres pesos, les variables de disseny i l'identificador del panel. |
+| `ceo_describe_variables` | Etiquetes de les variables i dels valors, valors perduts declarats, tipus dels codis "Valor perdut per...", rangs, versió crua o recodificada (`_R`) i avís d'intenció directa de vot. |
 | `ceo_frequencies` | Percentatges ponderats amb errors típics, intervals de confiança logit i efectes de disseny. |
 | `ceo_crosstab` | Taula creuada ponderada amb percentatges per columna, per fila o sobre el total, error típic i interval de confiança de cada cel·la, i prova de Rao-Scott. |
-| `ceo_summarize` | Mitjana ponderada amb error típic, interval de confiança i efecte de disseny, opcionalment per grups amb una prova de Wald d'igualtat de mitjanes. |
+| `ceo_summarize` | Mitjana ponderada amb error típic, interval de confiança i efecte de disseny, opcionalment per grups (d'una a tres variables combinades) amb una prova de Wald d'igualtat de mitjanes. També calcula índexs per persona (mitjana de diversos ítems). |
+| `ceo_compare` | Diferències d'un percentatge o d'una mitjana entre grups o entre onades, amb error típic, interval i valor p. |
+| `ceo_panel_change` | Canvi dins de les mateixes persones entre dues onades del panel longitudinal: canvi de la mitjana, o dels percentatges i transicions entre categories. |
 | `ceo_trend` | Percentatges amb intervals de confiança a cada onada d'un fitxer acumulat; cada onada s'estima amb el seu propi disseny. |
 | `ceo_loaded_datasets` | Fitxers carregats a la memòria. |
 
@@ -198,6 +200,8 @@ Variables d'entorn, totes opcionals.
 | `CEO_MCP_MERGED_REFRESH` | `86400` | Segons entre comprovacions de si hi ha una versió nova d'un fitxer acumulat. |
 | `CEO_MCP_HTTP_TIMEOUT` | `60` | Temps màxim d'espera de les consultes al registre, en segons. |
 | `CEO_MCP_DOWNLOAD_TIMEOUT` | `300` | Temps màxim d'espera de les descàrregues, en segons. |
+| `CEO_MCP_MIN_BASE` | `50` | Base sense ponderar per sota de la qual una estimació es marca com a `low_base`. |
+| `CEO_MCP_SUPPRESS_BASE` | `10` | Base sense ponderar per sota de la qual una estimació se suprimeix. |
 | `SOCRATA_APP_TOKEN` | cap | Clau d'aplicació de Socrata. |
 
 Els fitxers dels estudis es desen de manera permanent, perquè els documents publicats no canvien; els fitxers acumulats es comproven com s'ha explicat més amunt. Per forçar una actualització, esborreu la carpeta de la memòria cau.
@@ -206,11 +210,15 @@ Els fitxers dels estudis es desen de manera permanent, perquè els documents pub
 
 Cada resultat analític inclou un bloc `method` amb el número REO o el fitxer acumulat, el fitxer utilitzat, el pes, els filtres, cada exclusió amb el nombre de casos, les bases sense ponderar i ponderades, i el disseny. Les xifres que s'obtinguin del servidor haurien d'anar acompanyades d'aquesta informació.
 
-* Ponderació. Amb `weight="auto"` el servidor busca una variable de ponderació pel nom (`PONDERA`, `PES`, `PESO`, `WEIGHT`...) i després per l'etiqueta. Si no en troba cap, les estimacions són sense ponderar i el bloc `method` ho diu. Un pes detectat pot ser constant: als Baròmetres de 2026, `PONDERA` val 1 per a tothom.
+* Ponderació. Amb `weight="auto"` el servidor busca una variable de ponderació pel nom (`PONDERA`, `WEIGHT`...) i després per l'etiqueta. Els noms ambigus (`PES`, `PESO`, `FACTOR`) només compten si l'etiqueta parla de ponderació. El bloc `method` diu com s'ha triat el pes i quines alternatives hi ha. Si no en troba cap, les estimacions són sense ponderar i el bloc `method` ho diu. Un pes detectat pot ser constant: als Baròmetres de 2026, `PONDERA` val 1 per a tothom.
 * Valors perduts. Els valors declarats perduts al fitxer SPSS s'exclouen per defecte. Les categories etiquetades com a "no ho sap", "no contesta", "NS/NC" i semblants es mantenen als percentatges i a les taules, com a les taules publicades pel CEO, tret que s'indiqui `drop_dk_na=true`. A les mitjanes s'exclouen per defecte. Es poden excloure altres codis amb `exclude_codes`.
+* Codis "Valor perdut per...". Els estudis autoadministrats i el panel fan servir codis com 2222, 7777 o 8888 amb aquesta etiqueta, sense declarar-los perduts al fitxer SPSS. El servidor els reconeix per l'etiqueta (no pel número, perquè els mateixos números són codis vàlids en altres variables): els estructurals (pregunta no feta, filtre, mode, error tècnic, informació no recuperable) s'exclouen sempre, i els de no-resposta (omissió, resposta no classificable, prefereixo no contestar) es tracten com "no contesta". Les mitjanes es neguen a fer-se si queden codis que no són respostes de l'escala, i diuen quins cal excloure.
+* Bases petites. Les estimacions sobre menys de 50 casos es marquen com a `low_base`, i les de menys de 10 se suprimeixen. Cada estimació porta també la n efectiva (la base dividida per l'efecte de disseny).
+* Intenció de vot. Les variables d'intenció directa de vot porten un avís: no són l'estimació del CEO, que es publica a l'informe de resultats.
 * Disseny mostral. Els Baròmetres presencials seleccionen seccions censals dins d'estrats de seccions de comportament polític semblant. Els seus fitxers recullen la secció (`SECCIO_TEORICA`, des del 2019) i l'estrat (`CLUSTER_21` des del 2022, `CLUSTER_24` des de mitjan 2025). Amb els valors per defecte `cluster="auto"` i `strata="auto"`, el servidor fa servir aquestes variables sempre que totes les entrevistes analitzades en tinguin; als fitxers acumulats, els conglomerats i els estrats es defineixen dins de cada onada. Quan no hi són, com a les onades anteriors i a la majoria d'altres estudis, la mostra es tracta com una mostra aleatòria simple ponderada, i els errors típics probablement queden curts: a les onades de 2019 i 2020, que tenen seccions però no estrats, els efectes de disseny són d'aproximadament 2.
 * Inferència. Les variàncies s'estimen per linealització de Taylor; els percentatges tenen intervals logit; les taules creuades fan servir la correcció de Rao-Scott de segon ordre; les diferències de mitjanes, una prova de Wald basada en el disseny. Els efectes de disseny es calculen respecte d'una mostra aleatòria simple amb el mateix nombre de casos.
-* Comparabilitat. Els noms de les variables, els codis i la redacció de les preguntes canvien d'una onada a l'altra. Feu servir `ceo_list_variables` amb diversos números REO i reviseu els qüestionaris abans de comparar estimacions al llarg del temps.
+* Comparabilitat. Els fitxers acumulats estan harmonitzats pel CEO: mateixos noms i codis a totes les onades. Per a preguntes sobre més d'una onada, feu-los servir. Entre fitxers d'estudis individuals, els noms, els codis i la redacció canvien; reviseu els qüestionaris. Per comparar onades o grups, feu servir `ceo_compare` en lloc de mirar si els intervals se solapen.
+* Panel. El fitxer longitudinal és un panel: `ID_ANONIM` identifica la mateixa persona a diverses onades. Quan una anàlisi agrega onades, la persona és el conglomerat. `ceo_panel_change` compara les mateixes persones entre dues onades; com que el fitxer no té pes de panel, fa servir el pes de l'onada posterior, que no corregeix el desgast del panel.
 * Cobertura. Molts estudis antics, i la majoria dels de la col·lecció "Resta d'estudis de la Generalitat", tenen documents però no microdades. Alguns microdades només es publiquen en CSV o Excel; els CSV no tenen etiquetes, i els Excel no es poden llegir.
 
 ## Limitacions de la capa MCP

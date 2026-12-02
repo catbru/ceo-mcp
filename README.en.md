@@ -22,15 +22,17 @@ All tools are read-only.
 
 | Tool | Purpose |
 |---|---|
-| `ceo_search_studies` | Search the register by text, collection (Baròmetres, Òmnibus, ...), thematic descriptor, fieldwork years, methodology, promoter, and availability of microdata. |
-| `ceo_get_study` | Full record for one or more REO numbers: fieldwork, universe, sample, sampling error, and links to all documents and microdata files. |
-| `ceo_read_document` | Text of a questionnaire, technical sheet or report (PDF), page by page, or snippets around a search term. |
-| `ceo_list_merged_datasets` | The merged microdata files and their identifiers. |
-| `ceo_list_variables` | List or search variables by name and label, in one or more studies or merged datasets. Also reports the weight and design variables. |
-| `ceo_describe_variables` | Variable labels, value labels, declared missing values and ranges. |
+| `ceo_search_studies` | Search the register by text, collection (Baròmetres, Òmnibus, ...), thematic descriptor, fieldwork years, methodology, promoter, and availability of microdata. Searches a local copy of the register ignoring accents and word forms, with Catalan, Spanish and English synonyms, and explains empty results. |
+| `ceo_get_study` | Full record for one or more REO numbers: fieldwork, universe, sample, sampling error, links to all documents and microdata files, and the merged files that also hold the study. |
+| `ceo_read_document` | Text of a questionnaire, technical sheet, report (PDF) or statistical tables (.xls, .xlsx, .csv), page by page, or snippets around a search term. |
+| `ceo_list_merged_datasets` | The merged microdata files, from the CEO's open-data catalogue (`gp4k-sxxn`): waves, dates, mode of administration, universe and status. |
+| `ceo_list_variables` | List or search variables by name and label, in one or more studies or merged datasets, or in every downloaded merged file at once (`["all_merged"]`). Also reports the weight, other weights, design variables and the panel identifier. |
+| `ceo_describe_variables` | Variable labels, value labels, declared missing values, the type of "Valor perdut per ..." codes, ranges, the raw or recoded (`_R`) version, and a direct vote-intention notice. |
 | `ceo_frequencies` | Weighted percentages with standard errors, logit confidence intervals and design effects. |
 | `ceo_crosstab` | Weighted crosstab with column, row or total percentages, a standard error and confidence interval for every cell, and the Rao-Scott test. |
-| `ceo_summarize` | Weighted mean with standard error, confidence interval and design effect, optionally by group with a Wald test of equal means. |
+| `ceo_summarize` | Weighted mean with standard error, confidence interval and design effect, optionally by group (one to three variables combined) with a Wald test of equal means. Also builds per-person indices (the mean of several items). |
+| `ceo_compare` | Differences in a percentage or a mean between groups or waves, with standard error, interval and p-value. |
+| `ceo_panel_change` | Change within the same people between two waves of the longitudinal panel: the mean change, or changes in percentages and transitions between categories. |
 | `ceo_trend` | Percentages with confidence intervals in each wave of a merged dataset, each wave estimated with its own design. |
 | `ceo_loaded_datasets` | Files currently loaded in memory. |
 
@@ -198,6 +200,8 @@ Environment variables, all optional.
 | `CEO_MCP_MERGED_REFRESH` | `86400` | Seconds between checks for a new version of a merged file. |
 | `CEO_MCP_HTTP_TIMEOUT` | `60` | Timeout for register queries, in seconds. |
 | `CEO_MCP_DOWNLOAD_TIMEOUT` | `300` | Timeout for file downloads, in seconds. |
+| `CEO_MCP_MIN_BASE` | `50` | Unweighted base below which an estimate is flagged `low_base`. |
+| `CEO_MCP_SUPPRESS_BASE` | `10` | Unweighted base below which an estimate is suppressed. |
 | `SOCRATA_APP_TOKEN` | none | Socrata application token. |
 
 Files of single studies are cached permanently, since published documents do not change; merged files are checked as described above. Delete the cache directory to force a refresh.
@@ -206,11 +210,15 @@ Files of single studies are cached permanently, since published documents do not
 
 Every analytical result includes a `method` block with the REO number or merged dataset, the file used, the weight, the filters, every exclusion with its count, the unweighted and weighted bases, and the design. Figures reported from the server should carry this information.
 
-* Weights. With `weight="auto"` the server looks for a weight variable by name (`PONDERA`, `PES`, `PESO`, `WEIGHT`, ...) and then by label. If none is found, estimates are unweighted and the `method` block says so. A detected weight may be constant: in the 2026 Baròmetres, `PONDERA` is 1 for every case.
+* Weights. With `weight="auto"` the server looks for a weight variable by name (`PONDERA`, `WEIGHT`, ...) and then by label. Ambiguous names (`PES`, `PESO`, `FACTOR`) count only when the label speaks of weighting. The `method` block says how the weight was chosen and lists alternatives. If none is found, estimates are unweighted and the `method` block says so. A detected weight may be constant: in the 2026 Baròmetres, `PONDERA` is 1 for every case.
 * Missing values. Values declared missing in the SPSS file are excluded by default. Categories labelled as "no ho sap", "no contesta", "NS/NC" and similar are kept in frequencies and crosstabs, as in the CEO's published tables, unless `drop_dk_na=true`. They are dropped by default for means. Further codes can be excluded with `exclude_codes`.
+* "Valor perdut per ..." codes. Self-administered studies and the panel use codes such as 2222, 7777 or 8888 with this label, without declaring them missing in the SPSS file. The server recognises them by their label (not their number, since the same numbers are valid codes in other variables): structural codes (question not asked, filter, mode, technical error, information not recoverable) are always excluded, and non-response codes (omitted answer, unclassifiable answer, prefer not to answer) are treated as "no contesta". Means refuse to run while codes that are not answers on the scale remain, and say which ones to exclude.
+* Small bases. Estimates on fewer than 50 cases are flagged `low_base`, and those on fewer than 10 are suppressed. Every estimate also carries the effective n (the base divided by the design effect).
+* Vote intention. Direct vote-intention variables carry a notice: they are not the CEO's estimate, which is published in the results report.
 * Sampling design. The face-to-face Baròmetres sample census sections within strata of politically similar sections. Their files carry the section (`SECCIO_TEORICA`, from 2019) and the stratum (`CLUSTER_21` from 2022, `CLUSTER_24` from mid-2025). With the default `cluster="auto"` and `strata="auto"`, the server uses these variables whenever every analysed case has them; in merged files, clusters and strata are defined within each wave. When they are missing, as in earlier waves and most other studies, the sample is treated as weighted simple random sampling and standard errors are likely to be too small: in the 2019-2020 waves, which have sections but no strata, design effects are around 2.
 * Inference. Variances are estimated by Taylor linearisation; percentages get logit intervals; crosstabs use the Rao-Scott second-order correction; differences in means use a design-based Wald test. Design effects are relative to simple random sampling of the same number of cases.
-* Comparability. Variable names, codes and question wording change across waves. Use `ceo_list_variables` on several REO numbers and check the questionnaires before comparing estimates over time.
+* Comparability. The merged files are harmonised by the CEO: the same names and codes in every wave. Use them for any question about more than one wave. Between single-study files, names, codes and wording change; check the questionnaires. To compare waves or groups, use `ceo_compare` rather than checking whether intervals overlap.
+* Panel. The longitudinal file is a panel: `ID_ANONIM` identifies the same person across waves. When an analysis pools waves, the person is the cluster. `ceo_panel_change` compares the same people between two waves; since the file has no panel weight, it uses the later wave's weight, which does not correct for panel attrition.
 * Coverage. Many older studies, and most studies in the collection "Resta d'estudis de la Generalitat", have documents but no microdata. Some microdata are only published as CSV or Excel files; CSV files carry no labels, and Excel files are not supported.
 
 ## Limitations of the MCP layer
