@@ -158,6 +158,7 @@ tool_list_variables <- function(reos, search = NULL, include_value_labels = FALS
         n_rows = ds$n_rows, n_variables = length(ds$variables),
         detected_weight = detect_weight(ds),
         design_variables = if (length(design_variables(ds))) design_variables(ds),
+        panel_id = panel_id(ds),
         matches = length(found),
         variables = utils::head(found, max(1, as.integer(limit))),
         notes = if (length(ds$notes)) ds$notes
@@ -220,6 +221,16 @@ tool_summarize <- function(reo, variable, by = NULL, weight = "auto", filters = 
     by = by, conf_level = conf_level, drop_dk_na = drop_dk_na, weight = weight, filters = filters,
     exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing,
     cluster = cluster, strata = strata
+  ))
+}
+
+tool_panel_change <- function(reo, variable, wave_from, wave_to, statistic = "auto", weight = "auto",
+                              filters = NULL, drop_dk_na = NULL, exclude_codes = NULL,
+                              keep_declared_missing = FALSE, conf_level = 0.95) {
+  run_tool(svy_panel_change(
+    load_study(reo), variable, wave_from, wave_to,
+    statistic = statistic, weight = weight, filters = filters, drop_dk_na = drop_dk_na,
+    exclude_codes = exclude_codes, keep_declared_missing = keep_declared_missing, conf_level = conf_level
   ))
 }
 
@@ -377,6 +388,32 @@ ceo_tools <- function() {
           by = ellmer::type_string("Optional grouping variable.", required = FALSE)
         ),
         analysis_arguments()
+      )
+    ),
+    tool(
+      tool_panel_change, "ceo_panel_change",
+      paste(
+        "Change within the same people between two waves of a panel merged file (e.g. \"longitudinal\"):",
+        "the mean change, or the change in the percentage of each category and the transitions between",
+        "categories, with paired standard errors. Only respondents interviewed in both waves are compared.",
+        "Uses the panel weight if the file has one, otherwise the later wave's weight (stated in method).", WORKFLOW
+      ),
+      list(
+        reo = ellmer::type_string("Merged panel dataset id, e.g. \"longitudinal\"."),
+        variable = ellmer::type_string("Variable name."),
+        wave_from = ellmer::type_string("Earlier wave (REO number), e.g. \"1093\"."),
+        wave_to = ellmer::type_string("Later wave (REO number), e.g. \"1151\"."),
+        statistic = ellmer::type_enum(
+          c("auto", "mean", "categories"),
+          "\"auto\" (default) gives the mean for scales with more than seven answers, categories otherwise.",
+          required = FALSE
+        ),
+        weight = analysis_arguments()$weight,
+        filters = ellmer::type_string("Keep only respondents with these codes in the later wave, e.g. \"SEXE=2\".", required = FALSE),
+        drop_dk_na = ellmer::type_boolean("Exclude don't-know / no-answer codes (default true for means, false for categories).", required = FALSE),
+        exclude_codes = analysis_arguments()$exclude_codes,
+        keep_declared_missing = analysis_arguments()$keep_declared_missing,
+        conf_level = analysis_arguments()$conf_level
       )
     ),
     tool(

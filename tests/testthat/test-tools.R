@@ -5,7 +5,7 @@ test_that("every tool is defined", {
   expect_setequal(names, c(
     "ceo_search_studies", "ceo_get_study", "ceo_read_document", "ceo_list_merged_datasets",
     "ceo_list_variables", "ceo_describe_variables", "ceo_frequencies", "ceo_crosstab",
-    "ceo_summarize", "ceo_trend", "ceo_loaded_datasets"
+    "ceo_summarize", "ceo_trend", "ceo_loaded_datasets", "ceo_panel_change"
   ))
 })
 
