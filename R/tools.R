@@ -9,7 +9,12 @@ WORKFLOW <- paste(
   "read question wording with ceo_read_document, find variables with ceo_list_variables and their",
   "codes with ceo_describe_variables, then analyse. Report the REO number or merged dataset,",
   "weight, base (n), design and confidence level from the 'method' block with any figure.",
-  "Labels are in Catalan, as published; variable names and codes differ across waves."
+  "Labels are in Catalan, as published. The merged files are harmonised by the CEO: the same names",
+  "and codes in every wave. For any question about more than one wave of a series, use the merged file",
+  "(ceo_trend); names and codes can differ between single-study files.",
+  "Variables ending in _R are recoded versions (grouped categories) of the variable without the suffix;",
+  "check which one the published tables use. Missing-value codes labelled \"Valor perdut per ...\"",
+  "(1111-9999) are recognised and excluded automatically."
 )
 
 READ_ONLY <- list(read_only_hint = TRUE, idempotent_hint = TRUE, open_world_hint = TRUE)
@@ -111,6 +116,11 @@ tool_get_study <- function(reos) {
     errors <- lapply(which(!ok), function(i) list(reo = reos[[i]], error = conditionMessage(results[[i]])))
     if (!any(ok)) stop(paste(vapply(errors, `[[`, "", "error"), collapse = "; "), call. = FALSE)
     studies <- lapply(results[ok], function(s) {
+      merged <- tryCatch(merged_containing(s$reo), error = function(e) list())
+      if (length(merged)) {
+        s$in_merged_datasets <- merged
+        s$in_merged_note <- "This wave is also in these harmonised merged files: use the id with the filter shown, e.g. for trends."
+      }
       s$source <- list(register = "Registre d'Estudis d'Opinió (REO), Centre d'Estudis d'Opinió", dataset_url = REGISTRY_PUBLIC_URL, reo = s$reo)
       s
     })
@@ -121,28 +131,39 @@ tool_get_study <- function(reos) {
 tool_read_document <- function(reo, document = "questionari_1", search = NULL, start_page = 1, max_chars = 12000) {
   run_tool({
     doc <- document_pages(reo, document)
-    base <- list(reo = doc$study$reo, title = doc$study$title, document = document, url = doc$url)
-    if (!is.null(search)) {
+    base <- list(reo = doc$study$reo, title = doc$study$title, document = document, url = doc$url, format = doc$format)
+    out <- if (!is.null(search)) {
       c(base, list(search = search, pages_total = length(doc$pages), hits = search_pages(doc$pages, search)))
     } else {
       c(base, read_pages(doc$pages, as.integer(start_page), max(1000, min(as.integer(max_chars), 40000))))
     }
+    if (identical(doc$format, "pdf")) out$tables_warning <- PDF_TABLE_WARNING
+    if (doc$format %in% TABLE_FORMATS) out$layout <- "Each page holds up to 60 rows of one sheet; cells are separated by \" | \"."
+    out
   })
 }
 
 tool_list_merged_datasets <- function() {
-  run_tool(list(
-    datasets = lapply(names(MERGED_DATASETS), function(id) {
-      url <- merged_files(id)[[1]]$url
-      path <- cache_path(url)
-      list(
-        id = id, title = MERGED_DATASETS[[id]][["title"]], coverage = MERGED_DATASETS[[id]][["coverage"]],
-        url = url, downloaded = file.exists(path),
-        size_mb = if (file.exists(path)) round(file.size(path) / 2^20, 1)
-      )
-    }),
-    source = MERGED_PAGE_URL
-  ))
+  run_tool({
+    series <- merged_catalogue()
+    list(
+      datasets = unname(lapply(series, function(s) {
+        url <- merged_files(s$id)[[1]]$url
+        path <- cache_path(url)
+        list(
+          id = s$id, title = s$title, mode = s$mode, status = s$status,
+          fieldwork_start = s$fieldwork_start, fieldwork_end = s$fieldwork_end,
+          coverage = s$coverage, universe = s$universe,
+          n_waves = if (length(s$waves)) length(s$waves), waves = if (length(s$waves)) I(s$waves),
+          url = url, downloaded = file.exists(path),
+          size_mb = if (file.exists(path)) round(file.size(path) / 2^20, 1)
+        )
+      })),
+      harmonised = "The CEO harmonises each merged file: the same variable names and codes in every wave.",
+      waves_note = "Wave lists come from the open-data catalogue and can be incomplete; the variable REO in each file is the authority.",
+      source = list(catalogue = paste0("https://", REGISTRY_DOMAIN, "/d/", MERGED_SERIES_DATASET_ID), files = MERGED_PAGE_URL)
+    )
+  })
 }
 
 # --------------------------------------------------------------- variables
@@ -150,6 +171,9 @@ tool_list_merged_datasets <- function() {
 tool_list_variables <- function(reos, search = NULL, include_value_labels = FALSE, file_index = NULL, limit = 200) {
   run_tool({
     if (!length(reos)) blocked("Provide at least one REO number.")
+    if (any(tolower(unlist(reos)) %in% c("all_merged", "merged", "acumulats"))) {
+      return(search_all_merged(search, include_value_labels, limit))
+    }
     one <- function(reo) {
       ds <- load_study(reo, file_index)
       found <- search_variables(ds, search, include_value_labels)
@@ -157,6 +181,7 @@ tool_list_variables <- function(reos, search = NULL, include_value_labels = FALS
         source = ds$reo, merged = ds$merged, title = ds$title, file = ds$url,
         n_rows = ds$n_rows, n_variables = length(ds$variables),
         detected_weight = detect_weight(ds),
+        other_weights = if (length(weight_candidates(ds)) > 1) vapply(weight_candidates(ds)[-1], `[[`, "", "name"),
         design_variables = if (length(design_variables(ds))) design_variables(ds),
         panel_id = panel_id(ds),
         matches = length(found),
@@ -302,12 +327,22 @@ ceo_tools <- function() {
     ),
     tool(
       tool_get_study, "ceo_get_study",
-      "Full register record for one or more studies: fieldwork, universe, sample, sampling error, promoter, summary, and links to every document and microdata file.",
+      paste(
+        "Full register record for one or more studies: fieldwork, universe, sample, sampling error, promoter,",
+        "summary, links to every document and microdata file, and the harmonised merged files that also hold",
+        "the study (in_merged_datasets, with the filter that selects its wave)."
+      ),
       list(reos = ellmer::type_array(ellmer::type_string(), "REO numbers, e.g. [\"1169\"] or [\"REO1167\", \"1169\"]. Up to 20."))
     ),
     tool(
       tool_read_document, "ceo_read_document",
-      "Read the text of a study document (PDF), or search within it. Questionnaires name the variable of each question (\"Indicador: ...\").",
+      paste(
+        "Read the text of a study document (PDF, or .xls/.xlsx/.csv statistical tables), or search within it.",
+        "Questionnaires name the variable of each question (\"Indicador: ...\"). Text extracted from a PDF does",
+        "not keep table layout: values in dense numeric tables can be misaligned, so take figures from the",
+        "microdata whenever they exist, or from the .xls/.csv tables. Searching long reports is reliable for",
+        "locating sections."
+      ),
       list(
         reo = ellmer::type_string("REO number."),
         document = ellmer::type_string(paste(
@@ -323,20 +358,25 @@ ceo_tools <- function() {
       tool_list_merged_datasets, "ceo_list_merged_datasets",
       paste(
         "Merged CEO microdata files, each holding several waves of a series (e.g. every face-to-face",
-        "Baròmetre since 2014). They are not in the register: use the id in place of a REO number in the",
-        "microdata tools. Each record keeps the REO number of its wave in the variable REO. Files are",
-        "downloaded on first use (the face-to-face Baròmetre is about 250 MB) and checked daily for new versions."
+        "Baròmetre since 2014), from the CEO's open-data catalogue: waves (REO numbers), dates, mode of",
+        "administration, universe and status. The CEO harmonises them: the same variable names and codes in",
+        "every wave, so they are the right source for any question about more than one wave. They are not in",
+        "the register: use the id in place of a REO number in the microdata tools. Each record keeps the REO",
+        "number of its wave in the variable REO. Files are downloaded on first use (the face-to-face Baròmetre",
+        "is about 250 MB) and checked daily for new versions. The longitudinal file is a panel: the same",
+        "people answer several waves."
       )
     ),
     tool(
       tool_list_variables, "ceo_list_variables",
       paste(
         "List or search the variables in the microdata of one or more studies or merged datasets.",
-        "Downloads the file on first use. Searching several studies at once helps find the equivalent",
-        "item across waves (names often differ). Also reports the weight and sampling design variables."
+        "Downloads the file on first use. reos=[\"all_merged\"] searches every merged file already",
+        "downloaded at once, without downloading the others. Also reports the weight, other weight",
+        "variables, sampling design variables and, for the panel, the respondent identifier."
       ),
       list(
-        reos = ellmer::type_array(ellmer::type_string(), "REO numbers or merged dataset ids (up to 10)."),
+        reos = ellmer::type_array(ellmer::type_string(), "REO numbers or merged dataset ids (up to 10), or [\"all_merged\"]."),
         search = ellmer::type_string("Words that must all appear in the variable name or label, e.g. \"independencia\".", required = FALSE),
         include_value_labels = ellmer::type_boolean("Also search within value labels.", required = FALSE),
         file_index = ellmer::type_integer("Microdata file (1-5) when a study has several.", required = FALSE),
@@ -345,7 +385,12 @@ ceo_tools <- function() {
     ),
     tool(
       tool_describe_variables, "ceo_describe_variables",
-      "Variable label, value labels (codes), declared missing values and range. Value labels flagged dk_na are \"no ho sap\" / \"no contesta\" type categories.",
+      paste(
+        "Variable label, value labels (codes), declared missing values and range. Value labels flagged dk_na",
+        "are \"no ho sap\" / \"no contesta\" type categories; missing_type marks \"Valor perdut per ...\" codes",
+        "(structural: always excluded; nonresponse: excluded with drop_dk_na). Also reports the raw or",
+        "recoded (_R) version of the variable and flags direct vote intention."
+      ),
       list(
         reo = ellmer::type_string("REO number or merged dataset id."),
         variables = ellmer::type_array(ellmer::type_string(), "Variable names, as returned by ceo_list_variables."),
