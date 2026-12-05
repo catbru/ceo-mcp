@@ -303,6 +303,10 @@ tool_loaded_datasets <- function() {
   ))
 }
 
+tool_search_questions <- function(query = NULL, alternative_queries = NULL, reos = NULL, limit = 20, offset = 0) {
+  run_tool(search_questions(query, alternative_queries, reos, limit, offset))
+}
+
 #' The MCP tools of the server, as ellmer tool definitions.
 ceo_tools <- function() {
   annotations <- do.call(ellmer::tool_annotations, READ_ONLY)
@@ -320,8 +324,8 @@ ceo_tools <- function() {
         "endings and adds Catalan, Spanish and English synonyms. The matching is by words, not by meaning:",
         "for a topic, pass alternative_queries with other ways the register may describe it. Each result's",
         "found_by lists the queries that found it. No match does not mean a topic was never",
-        "asked: omnibus, barometer and panel studies hold questions on many topics; search the merged files'",
-        "variables with ceo_list_variables(reos=[\"all_merged\"]).", WORKFLOW
+        "asked. Use ceo_search_questions to search labels across indexed individual studies, or",
+        "ceo_list_variables(reos=[\"all_merged\"]) for the variables in downloaded merged files.", WORKFLOW
       ),
       list(
         query = ellmer::type_string(paste(
@@ -352,6 +356,28 @@ ceo_tools <- function() {
           "Order of results: relevance (default with a query), or registration date (default newest).",
           required = FALSE
         ),
+        limit = ellmer::type_integer("Maximum results, 1 to 100 (default 20).", required = FALSE),
+        offset = ellmer::type_integer("Offset for pagination.", required = FALSE)
+      )
+    ),
+    tool(
+      tool_search_questions, "ceo_search_questions",
+      paste(
+        "Find variables by their SPSS labels across the individual studies in the local question catalogue.",
+        "Results include the REO, variable, microdata file and file_index.",
+        "Labels are not necessarily the exact questionnaire wording; check ceo_read_document before quoting.",
+        "For a trend across waves, use a matching variable from a CEO merged dataset if available.",
+        "If the merged variable is not already known, use ceo_list_variables on the relevant merged dataset",
+        "before downloading individual waves, then use ceo_trend with the merged variable name.",
+        "Counts are unique matching REOs and matching labels in the indexed scope, not an exhaustive count",
+        "of how many times the CEO asked the question. With REOs and no query, browse their indexed labels."
+      ),
+      list(
+        query = ellmer::type_string("Words to search in names and labels, e.g. \"valoració del govern\".", required = FALSE),
+        alternative_queries = ellmer::type_array(
+          ellmer::type_string(), "Up to six alternative phrasings, preferably in Catalan.", required = FALSE
+        ),
+        reos = ellmer::type_array(ellmer::type_string(), "Restrict the search to these REO numbers.", required = FALSE),
         limit = ellmer::type_integer("Maximum results, 1 to 100 (default 20).", required = FALSE),
         offset = ellmer::type_integer("Offset for pagination.", required = FALSE)
       )

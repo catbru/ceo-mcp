@@ -210,23 +210,26 @@ load_study <- function(reo, file_index = NULL) {
   ds
 }
 
+read_spss_header <- function(path) {
+  meta <- tryCatch(haven::read_sav(path, n_max = 0, user_na = TRUE), error = function(e) NULL)
+  if (!is.null(meta)) return(list(meta = meta))
+  meta <- tryCatch(
+    haven::read_sav(path, n_max = 0, user_na = TRUE, encoding = "latin1"),
+    error = function(e) blocked("Could not read SPSS file: %s", conditionMessage(e))
+  )
+  list(meta = meta, encoding = "latin1")
+}
+
 read_microdata <- function(path, format, reo, title, url, merged = FALSE) {
   if (format == "zip") {
     path <- extract_zip(path)
     format <- tolower(tools::file_ext(path))
   }
   if (format %in% c("sav", "zsav")) {
-    encoding <- NULL
-    notes <- character()
-    meta <- tryCatch(haven::read_sav(path, n_max = 0, user_na = TRUE), error = function(e) NULL)
-    if (is.null(meta)) {
-      encoding <- "latin1"
-      notes <- "File read with encoding latin1."
-      meta <- tryCatch(
-        haven::read_sav(path, n_max = 0, user_na = TRUE, encoding = encoding),
-        error = function(e) blocked("Could not read SPSS file: %s", conditionMessage(e))
-      )
-    }
+    header <- read_spss_header(path)
+    meta <- header$meta
+    encoding <- header$encoding
+    notes <- if (is.null(encoding)) character() else "File read with encoding latin1."
     reader <- function(columns) {
       haven::read_sav(path, col_select = tidyselect::all_of(columns), user_na = TRUE, encoding = encoding)
     }
