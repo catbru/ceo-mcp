@@ -110,3 +110,44 @@ test_that("the index is kept in memory until the catalogue changes", {
   ceomcp:::search_questions("independència")
   expect_equal(reads, 2)
 })
+
+read_export <- function(path) {
+  con <- gzfile(path, encoding = "UTF-8")
+  on.exit(close(con))
+  jsonlite::fromJSON(paste(readLines(con, warn = FALSE), collapse = "\n"), simplifyVector = FALSE)
+}
+
+test_that("the catalogue is exported as compressed JSON with a checksum", {
+  local_fake_network()
+  ceomcp::update_questions("9999")
+  out <- withr::local_tempdir()
+  info <- ceomcp:::export_questions(file.path(out, "questions.json.gz"))
+  expect_equal(info$studies, 1)
+  expect_equal(info$labels, 2)
+  doc <- read_export(info$path)
+  expect_equal(doc$format, "ceo-mcp-questions/1")
+  expect_match(doc$built_at, "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+  expect_match(doc$source, "Centre d'Estudis d'Opinió")
+  expect_equal(doc$n_studies, 1)
+  expect_equal(doc$n_labels, 2)
+  study <- doc$studies[[1]]
+  expect_equal(study$reo, "9999")
+  expect_equal(study$file_index, 1)
+  expect_null(study$stamp)
+  # Labels keep their accents and their variable names.
+  expect_equal(study$labels$P29, "Vol que Catalunya esdevingui un Estat independent?")
+  expect_equal(study$labels$ESQ_DRET, "Autoubicació ideològica (0 extrema esquerra, 10 extrema dreta)")
+  # The checksum file follows the sha256sum format.
+  sha <- readLines(paste0(info$path, ".sha256"))
+  expect_equal(sha, paste0(digest::digest(file = info$path, algo = "sha256"), "  questions.json.gz"))
+})
+
+test_that("the export can be limited to some studies and needs a catalogue", {
+  local_fake_network()
+  out <- withr::local_tempdir()
+  expect_error(ceomcp:::export_questions(file.path(out, "q.json.gz")), "update_questions")
+  ceomcp::update_questions("9999")
+  info <- ceomcp:::export_questions(file.path(out, "q.json.gz"), reos = "700")
+  expect_equal(info$studies, 0)
+  expect_length(read_export(info$path)$studies, 0)
+})

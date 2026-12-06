@@ -84,6 +84,53 @@ update_questions <- function(reos = NULL, refresh = FALSE) {
   )
 }
 
+# The catalogue as one shareable file: gzip-compressed JSON (never RDS, which
+# can carry code), with a sha256sum-style checksum next to it. A GitHub
+# workflow builds it weekly and publishes it as a release asset, so that
+# servers can download a few megabytes instead of every SPSS file.
+QUESTIONS_EXPORT_FORMAT <- "ceo-mcp-questions/1"
+QUESTIONS_EXPORT_SOURCE <- paste(
+  "Variable labels of the SPSS microdata files published by the Centre d'Estudis d'Opinió (Generalitat de",
+  "Catalunya) in the Registre d'Estudis d'Opinió, https://analisi.transparenciacatalunya.cat/d/m5mb-xt5e.",
+  "Built with the ceomcp package; labels are not verbatim questionnaire wording."
+)
+
+export_questions <- function(path, reos = NULL) {
+  paths <- list.files(question_catalogue_dir(), pattern = "^[0-9]+[.]rds$", full.names = TRUE)
+  if (!length(paths)) blocked("No local question catalogue. Run ceomcp::update_questions() before exporting.")
+  if (!is.null(reos)) {
+    ids <- vapply(unlist(reos), normalise_reo, character(1))
+    paths <- paths[sub("[.]rds$", "", basename(paths)) %in% ids]
+  }
+  entries <- Filter(function(e) identical(e$version, QUESTION_CATALOGUE_VERSION), lapply(paths, read_question_entry))
+  entries <- entries[order(as.numeric(vapply(entries, function(e) e$metadata$reo, character(1))))]
+  studies <- lapply(entries, function(e) {
+    labels <- as.list(e$labels)
+    names(labels) <- names(e$labels)
+    c(e$metadata, list(labels = labels))
+  })
+  n_labels <- sum(vapply(entries, function(e) length(e$labels), integer(1)))
+  doc <- list(
+    format = QUESTIONS_EXPORT_FORMAT,
+    built_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    source = QUESTIONS_EXPORT_SOURCE,
+    n_studies = length(studies), n_labels = n_labels, studies = studies
+  )
+  json <- enc2utf8(as.character(jsonlite::toJSON(doc, auto_unbox = TRUE, null = "null", digits = NA)))
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  tmp <- tempfile(pattern = ".questions-export-", tmpdir = dirname(path))
+  on.exit(unlink(tmp), add = TRUE)
+  con <- gzfile(tmp, "wb")
+  writeLines(json, con, useBytes = TRUE)
+  close(con)
+  if (!file.rename(tmp, path)) stop("Could not write the exported catalogue: ", path, call. = FALSE)
+  # Binary mode keeps a bare newline on every platform, as sha256sum -c expects.
+  con <- file(paste0(path, ".sha256"), "wb")
+  writeLines(paste0(digest::digest(file = path, algo = "sha256"), "  ", basename(path)), con)
+  close(con)
+  invisible(list(path = path, studies = length(studies), labels = n_labels))
+}
+
 QUESTIONS_NO_RESULTS_NOTE <- paste(
   "No label matched. The catalogue indexes the SPSS variable labels of the individual studies that publish",
   "a .sav or .zsav file, not the questionnaires: a label can be worded differently from the question, or",

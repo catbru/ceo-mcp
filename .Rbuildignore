@@ -2,3 +2,4 @@
 ^\.gitignore$
 ^README\.en\.md$
 ^dev$
+^\.github$

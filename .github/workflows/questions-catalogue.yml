@@ -1,0 +1,64 @@
+# Build the question catalogue (SPSS variable labels of every study in the
+# REO register that publishes an SPSS file) and publish it as an asset of the
+# questions-catalogue release, so that servers can download it instead of
+# every SPSS file. Runs weekly and on demand.
+
+name: questions-catalogue
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: questions-catalogue
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CEO_MCP_CACHE_DIR: ${{ github.workspace }}/.ceo-cache
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: local::.
+
+      # The SPSS files are kept between runs, so that a run downloads only
+      # new or changed files.
+      - name: Restore downloaded files
+        uses: actions/cache/restore@v4
+        with:
+          path: .ceo-cache
+          key: ceo-cache-${{ github.run_id }}
+          restore-keys: ceo-cache-
+
+      - name: Build and export the catalogue
+        run: Rscript .github/scripts/build-questions.R catalogue
+
+      - name: Save downloaded files
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ceo-cache
+          key: ceo-cache-${{ github.run_id }}
+
+      - name: Publish the release asset
+        run: |
+          if ! gh release view questions-catalogue > /dev/null 2>&1; then
+            gh release create questions-catalogue --prerelease --latest=false \
+              --title "Catàleg de preguntes" --notes-file catalogue/release-notes.md
+          fi
+          gh release upload questions-catalogue catalogue/questions.json.gz catalogue/questions.json.gz.sha256 --clobber
+          gh release edit questions-catalogue --notes-file catalogue/release-notes.md
