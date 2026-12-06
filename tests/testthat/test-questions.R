@@ -151,3 +151,125 @@ test_that("the export can be limited to some studies and needs a catalogue", {
   expect_equal(info$studies, 0)
   expect_length(read_export(info$path)$studies, 0)
 })
+
+# ---------------------------------------------------- published catalogue
+
+PUBLISHED_URL <- "https://github.com/jordi-munoz/ceo-mcp/releases/download/questions-catalogue/questions.json.gz"
+
+housing_study <- function(reo = "1200", labels = list(LLOGUER = "Paga un lloguer per l'habitatge?", EDAT = "Quina edat té?")) {
+  list(
+    reo = reo, title = "Enquesta sobre l'habitatge", collection = "Sociopolítics",
+    file = paste0(DOCS, "REO", reo, "_microdades_anonimitzades.sav"), file_index = 1, labels = labels
+  )
+}
+
+# Serve a published catalogue, with its checksum, from the fake network.
+serve_published <- function(net, studies, format = "ceo-mcp-questions/1", env = parent.frame()) {
+  withr::local_envvar(CEO_MCP_QUESTIONS_URL = PUBLISHED_URL, .local_envir = env)
+  doc <- list(
+    format = format, built_at = "2026-12-06T16:42:36Z", source = "test",
+    n_studies = length(studies), n_labels = sum(lengths(lapply(studies, `[[`, "labels"))), studies = studies
+  )
+  path <- file.path(net$served, "questions.json.gz")
+  con <- gzfile(path, "wb")
+  writeLines(enc2utf8(as.character(jsonlite::toJSON(doc, auto_unbox = TRUE))), con, useBytes = TRUE)
+  close(con)
+  con <- file(paste0(path, ".sha256"), "wb")
+  writeLines(paste0(digest::digest(file = path, algo = "sha256"), "  questions.json.gz"), con)
+  close(con)
+  invisible(path)
+}
+
+test_that("without a local catalogue the published one is downloaded and searched", {
+  net <- local_fake_network()
+  serve_published(net, list(housing_study()))
+  res <- ceomcp:::search_questions("lloguer")
+  expect_equal(res$results[[1]]$reo, "1200")
+  expect_equal(res$results[[1]]$variable, "LLOGUER")
+  expect_equal(res$catalogue$published$built_at, "2026-12-06T16:42:36Z")
+  expect_equal(res$catalogue$published$studies, 1)
+  expect_equal(res$catalogue$local_studies, 0)
+  expect_equal(net$downloads, 2)
+  # Later searches use the copy on disk and the index in memory.
+  ceomcp:::search_questions("edat")
+  expect_equal(net$downloads, 2)
+})
+
+test_that("a newer published catalogue replaces the old one after the refresh period", {
+  net <- local_fake_network()
+  serve_published(net, list(housing_study()))
+  ceomcp:::search_questions("lloguer")
+  serve_published(net, list(housing_study(), housing_study("1201", list(VIVENDA = "Té habitatge propi?"))))
+  # Within the refresh period nothing is checked.
+  expect_equal(ceomcp:::search_questions("lloguer")$catalogue$published$studies, 1)
+  withr::local_envvar(CEO_MCP_QUESTIONS_REFRESH = "0")
+  net$version <- "Mon, 14 Dec 2026 05:00:00 GMT"
+  res <- ceomcp:::search_questions("habitatge")
+  expect_equal(res$catalogue$published$studies, 2)
+  expect_setequal(vapply(res$results, `[[`, "", "reo"), c("1200", "1201"))
+})
+
+test_that("local entries are added to the published catalogue and take precedence", {
+  net <- local_fake_network()
+  serve_published(net, list(housing_study(), housing_study("9999", list(OLD = "Etiqueta antiga"))))
+  ceomcp::update_questions("9999")
+  res <- ceomcp:::search_questions(reos = c("9999", "1200"))
+  expect_equal(res$indexed_studies_in_scope, 2)
+  expect_setequal(vapply(res$results, `[[`, "", "variable"), c("P29", "ESQ_DRET", "LLOGUER", "EDAT"))
+  expect_equal(res$catalogue$published$studies, 1)
+  expect_equal(res$catalogue$local_studies, 1)
+})
+
+test_that("a published catalogue that does not match its checksum is refused", {
+  net <- local_fake_network()
+  path <- serve_published(net, list(housing_study()))
+  con <- file(paste0(path, ".sha256"), "wb")
+  writeLines(paste0(strrep("0", 64), "  questions.json.gz"), con)
+  close(con)
+  res <- ceomcp:::tool_search_questions(query = "lloguer")
+  expect_match(res@error, "checksum")
+  expect_match(res@error, "update_questions")
+  expect_false(file.exists(ceomcp:::cache_path(PUBLISHED_URL)))
+})
+
+test_that("an unknown format is refused and malformed studies are dropped", {
+  net <- local_fake_network()
+  serve_published(net, list(housing_study()), format = "other/9")
+  expect_error(ceomcp:::search_questions("lloguer"), "format")
+  # A corrected file is picked up as a new version, once the failure has expired.
+  .register <- get(".register", envir = asNamespace("ceomcp"))
+  .register$questions_failed <- NULL
+  withr::local_envvar(CEO_MCP_QUESTIONS_REFRESH = "0")
+  net$version <- "Mon, 14 Dec 2026 05:00:00 GMT"
+  bad_reo <- housing_study("../1200")
+  bad_labels <- housing_study("1202", list(A = list("not", "a string")))
+  serve_published(net, list(housing_study(), bad_reo, bad_labels))
+  res <- ceomcp:::search_questions(reos = c("1200", "1202"))
+  expect_equal(res$catalogue$published$studies, 1)
+  expect_equal(unique(vapply(res$results, `[[`, "", "reo")), "1200")
+})
+
+test_that("an unreachable catalogue falls back to the local one, and is not retried at once", {
+  net <- local_fake_network()
+  withr::local_envvar(CEO_MCP_QUESTIONS_URL = PUBLISHED_URL)
+  res <- ceomcp:::tool_search_questions(query = "lloguer")
+  expect_match(res@error, "Could not get the published question catalogue")
+  ceomcp::update_questions("9999")
+  attempts <- 0
+  local_mocked_bindings(verified_download = function(url) {
+    attempts <<- attempts + 1
+    stop("offline", call. = FALSE)
+  })
+  # The failure above is remembered: no new attempt within the period.
+  res <- ceomcp:::search_questions("independència")
+  expect_equal(attempts, 0)
+  expect_equal(res$results[[1]]$variable, "P29")
+  expect_match(res$catalogue$published_error, "Could not get the published")
+})
+
+test_that("the Socrata token is sent only to the register", {
+  withr::local_envvar(SOCRATA_APP_TOKEN = "secret")
+  expect_equal(ceomcp:::http_request("https://analisi.transparenciacatalunya.cat/resource/x.json")$headers$`X-App-Token`, "secret")
+  expect_null(ceomcp:::http_request(PUBLISHED_URL)$headers$`X-App-Token`)
+  expect_null(ceomcp:::http_request(paste0(DOCS, "x.sav"))$headers$`X-App-Token`)
+})

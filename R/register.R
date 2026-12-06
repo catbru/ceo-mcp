@@ -163,11 +163,15 @@ SEARCH_FIELDS <- paste(
 match_collection <- function(value) {
   n <- normalise_text(value)
   for (alias in names(COLLECTION_ALIASES)) {
-    if (startsWith(n, alias)) return(COLLECTION_ALIASES[[alias]])
+    if (startsWith(n, alias)) {
+      return(COLLECTION_ALIASES[[alias]])
+    }
   }
   for (c in KNOWN_COLLECTIONS) {
     nc <- normalise_text(c)
-    if (startsWith(nc, n) || grepl(n, nc, fixed = TRUE)) return(c)
+    if (startsWith(nc, n) || grepl(n, nc, fixed = TRUE)) {
+      return(c)
+    }
   }
   NULL
 }
@@ -251,9 +255,9 @@ is_stale <- function(url, path, refresh_after) {
 #' Published study files never change and are downloaded once. Files updated
 #' in place (merged microdata) pass `refresh_after`, in seconds, and are
 #' downloaded again when the server reports a new version.
-download_file <- function(url, refresh_after = NULL) {
-  host <- sub("^https://([^/]+).*$", "\\1", url)
-  if (!startsWith(url, "https://") || host != DOCUMENTS_HOST) {
+download_file <- function(url, refresh_after = NULL, hosts = DOCUMENTS_HOST) {
+  host <- url_host(url)
+  if (!startsWith(url, "https://") || !host %in% hosts) {
     stop("Refusing to download from an unexpected host: ", host, call. = FALSE)
   }
   path <- cache_path(url)

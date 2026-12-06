@@ -4,9 +4,14 @@ http_request <- function(url) {
   req <- httr2::request(url)
   req <- httr2::req_user_agent(req, "ceo-mcp (+https://github.com/jordi-munoz/ceo-mcp)")
   req <- httr2::req_error(req, is_error = function(resp) FALSE)
-  if (nzchar(socrata_token())) req <- httr2::req_headers(req, "X-App-Token" = socrata_token())
+  # The Socrata token belongs to the register's portal: never send it elsewhere.
+  if (nzchar(socrata_token()) && identical(url_host(url), REGISTRY_DOMAIN)) {
+    req <- httr2::req_headers(req, "X-App-Token" = socrata_token())
+  }
   req
 }
+
+url_host <- function(url) sub("^https?://([^/?#]+).*$", "\\1", url)
 
 # GET a JSON resource with query parameters; returns the parsed body.
 http_get_json <- function(url, query = list()) {

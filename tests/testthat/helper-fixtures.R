@@ -60,10 +60,12 @@ make_panel <- function(panel_weight = FALSE) {
     ONADA = rows$ONADA,
     ID_ANONIM = rows$ID_ANONIM,
     PONDERA = round(runif(n, 0.5, 1.5), 4),
-    CAT_0_10 = haven::labelled_spss(scale, labels = c("Mínim catalanisme" = 0, "Màxim catalanisme" = 10, LOST[c(6, 7)]),
+    CAT_0_10 = haven::labelled_spss(scale,
+      labels = c("Mínim catalanisme" = 0, "Màxim catalanisme" = 10, LOST[c(6, 7)]),
       label = "Catalanisme (0-10)"
     ),
-    ACORD = haven::labelled_spss(asked, labels = c("D'acord" = 1, "En desacord" = 2, LOST[c(2, 8)]),
+    ACORD = haven::labelled_spss(asked,
+      labels = c("D'acord" = 1, "En desacord" = 2, LOST[c(2, 8)]),
       label = "Està d'acord amb ...?"
     ),
     MUNICIPI = haven::labelled_spss(sample(c(8001, 8019, 8101), n, replace = TRUE),
@@ -110,7 +112,11 @@ make_pdf <- function(path, pages) {
 # Fake network: the register answers from records.json, files come from a
 # local directory, and merged files report a version that tests can change.
 local_fake_network <- function(env = parent.frame()) {
-  withr::local_envvar(CEO_MCP_CACHE_DIR = withr::local_tempdir(.local_envir = env), .local_envir = env)
+  # The published question catalogue is off unless a test serves one.
+  withr::local_envvar(
+    CEO_MCP_CACHE_DIR = withr::local_tempdir(.local_envir = env), CEO_MCP_QUESTIONS_URL = "none",
+    .local_envir = env
+  )
   served <- withr::local_tempdir(.local_envir = env)
   make_sav(file.path(served, "REO9999_microdades_anonimitzades.sav"))
   make_pdf(file.path(served, "REO9999_questionari.pdf"), c(
@@ -132,6 +138,7 @@ local_fake_network <- function(env = parent.frame()) {
   .register$index <- NULL
   .register$merged <- NULL
   .register$questions <- NULL
+  .register$questions_failed <- NULL
 
   local_mocked_bindings(
     http_get_json = function(url, query = list()) {

@@ -362,13 +362,17 @@ Si la còpia local no es pot descarregar ni llegir, el servidor fa la cerca lite
 
 Busca preguntes pel nom i l'etiqueta de les variables, a tots els estudis indexats alhora, sense saber abans en quin estudi són. La cerca és la mateixa que la de `ceo_search_studies`: no distingeix accents, reconeix les formes de les paraules, afegeix sinònims i accepta consultes alternatives.
 
-**Cal preparar el catàleg abans.** La cerca es fa sobre un catàleg local de les etiquetes dels fitxers SPSS. Es construeix una vegada, des d'un terminal, amb la mateixa memòria cau que fa servir el servidor (vegeu l'[apartat 11](#11-configuració-avançada)):
+**El catàleg es baixa sol.** La cerca es fa sobre un catàleg de les etiquetes dels fitxers SPSS de tots els estudis individuals que en publiquen (268 estudis i unes 70.000 etiquetes). Cada setmana, un procés automàtic del repositori el reconstrueix i el publica a GitHub com un fitxer d'1,2 MB. A la primera cerca, el servidor el baixa i comprova que coincideix amb la seva suma de verificació (SHA-256); després, mira com a màxim una vegada al dia si n'hi ha una versió nova. El resultat de cada cerca diu de quan és el catàleg (`catalogue.published.built_at`).
+
+**Catàleg local, opcional.** Si voleu incloure un estudi publicat després del darrer catàleg, o treballar sense dependre del fitxer de GitHub, podeu indexar estudis vosaltres mateixos, des d'un terminal i amb la mateixa memòria cau que fa servir el servidor (vegeu l'[apartat 11](#11-configuració-avançada)):
 
 ```bash
-Rscript -e "ceomcp::update_questions()"
+Rscript -e "ceomcp::update_questions(c('1170'))"
 ```
 
-Aquesta ordre descarrega els fitxers `.sav` o `.zsav` de tots els estudis individuals que en publiquen (uns 270) i n'indexa les etiquetes. La primera vegada pot trigar uns quinze minuts i ocupar prop d'1 GB a la memòria cau; després, només descarrega els fitxers nous o canviats. Per provar-ho amb pocs estudis, passeu-ne els números: `ceomcp::update_questions(c("1169", "1145"))`. Si no hi ha catàleg, l'eina ho diu i indica aquesta ordre.
+Aquesta ordre descarrega el fitxer SPSS de cada estudi indicat i n'indexa les etiquetes. Els estudis indexats en local s'afegeixen al catàleg publicat i, si hi són tots dos, té prioritat la versió local. Sense números, `update_questions()` indexa tots els estudis: la primera vegada pot trigar uns quinze minuts i ocupar prop d'1 GB.
+
+Si el catàleg publicat no es pot baixar, la cerca fa servir el catàleg local, si n'hi ha, i ho indica a `catalogue.published_error`; si no n'hi ha cap, l'eina ho diu i proposa `update_questions()`.
 
 **Què hi ha i què no hi ha al catàleg:**
 
@@ -408,11 +412,11 @@ Aquesta ordre descarrega els fitxers `.sav` o `.zsav` de tots els estudis indivi
 }
 ```
 
-Amb un catàleg de prova de cinc estudis, la cerca troba 106 etiquetes en tots cinc. Cada resultat porta el número REO, la variable i el fitxer (`file_index`), que són els paràmetres que necessiten les eines d'anàlisi. Els recomptes només diuen quantes etiquetes del catàleg coincideixen, no quantes vegades el CEO ha fet la pregunta.
+Amb un catàleg de prova de cinc estudis, la cerca troba 106 etiquetes en tots cinc; amb el catàleg publicat, en troba moltes més. Cada resultat porta el número REO, la variable i el fitxer (`file_index`), que són els paràmetres que necessiten les eines d'anàlisi. Els recomptes només diuen quantes etiquetes del catàleg coincideixen, no quantes vegades el CEO ha fet la pregunta.
 
 **Sense resultats.** Si no troba res, el resultat porta una nota (`note`) que recorda què cobreix el catàleg i proposa alternatives: altres paraules, la cerca d'estudis i dels seus qüestionaris, o la cerca als fitxers acumulats. Per exemple, `"teories conspiratives"` no troba res a l'enquesta de postveritat (REO 1143), perquè les etiquetes d'aquests ítems estan tallades.
 
-**Rendiment.** La primera cerca de cada sessió llegeix el catàleg i construeix l'índex: amb el catàleg sencer, uns set segons. Les cerques següents fan servir l'índex en memòria i triguen menys d'un segon. L'índex es torna a construir sol si el catàleg canvia.
+**Rendiment.** La primera cerca de cada sessió llegeix el catàleg i construeix l'índex: amb el catàleg sencer, uns deu segons (uns quants més la primera vegada, si cal baixar-lo). Les cerques següents fan servir l'índex en memòria i triguen menys d'un segon. L'índex es torna a construir sol si el catàleg canvia.
 
 ### 6.3 `ceo_get_study`: fitxa completa d'un estudi
 
@@ -1290,6 +1294,8 @@ Totes les opcions són variables d'entorn opcionals.
 | `CEO_MCP_MAX_DOWNLOAD_MB` | `500` | Mida màxima d'una descàrrega. |
 | `CEO_MCP_REGISTRY_TTL` | `3600` | Segons que es guarden les consultes al registre, la còpia local del registre (`register.json`, a la memòria cau) i el catàleg de fitxers acumulats. |
 | `CEO_MCP_MERGED_REFRESH` | `86400` | Segons entre comprovacions de si hi ha una versió nova d'un fitxer acumulat (per defecte, un dia). |
+| `CEO_MCP_QUESTIONS_URL` | el fitxer de la *release* `questions-catalogue` del repositori | Adreça del catàleg de preguntes publicat. Amb `none`, no es baixa i només es fa servir el catàleg local (`update_questions()`). |
+| `CEO_MCP_QUESTIONS_REFRESH` | `86400` | Segons entre comprovacions de si hi ha un catàleg de preguntes nou. |
 | `CEO_MCP_HTTP_TIMEOUT` | `60` | Temps màxim d'espera de les consultes al registre, en segons. |
 | `CEO_MCP_DOWNLOAD_TIMEOUT` | `300` | Temps màxim d'espera de les descàrregues, en segons. |
 | `CEO_MCP_MIN_BASE` | `50` | Base sense ponderar per sota de la qual una estimació es marca com a `low_base`. |

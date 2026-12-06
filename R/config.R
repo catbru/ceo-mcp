@@ -70,6 +70,11 @@ http_timeout <- function() setting("CEO_MCP_HTTP_TIMEOUT", 60)
 download_timeout <- function() setting("CEO_MCP_DOWNLOAD_TIMEOUT", 300)
 registry_ttl <- function() setting("CEO_MCP_REGISTRY_TTL", 3600)
 merged_refresh <- function() setting("CEO_MCP_MERGED_REFRESH", 86400)
+# The question catalogue built weekly by the questions-catalogue workflow;
+# "none" turns it off and leaves only the catalogue built with update_questions().
+QUESTIONS_RELEASE_URL <- "https://github.com/jordi-munoz/ceo-mcp/releases/download/questions-catalogue/questions.json.gz"
+questions_url <- function() setting("CEO_MCP_QUESTIONS_URL", QUESTIONS_RELEASE_URL)
+questions_refresh <- function() setting("CEO_MCP_QUESTIONS_REFRESH", 86400)
 max_datasets <- function() max(1L, as.integer(setting("CEO_MCP_MAX_DATASETS", 4)))
 max_download_bytes <- function() setting("CEO_MCP_MAX_DOWNLOAD_MB", 500) * 1024^2
 socrata_token <- function() setting("SOCRATA_APP_TOKEN", "")

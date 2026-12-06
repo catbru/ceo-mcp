@@ -363,7 +363,8 @@ ceo_tools <- function() {
     tool(
       tool_search_questions, "ceo_search_questions",
       paste(
-        "Find variables by their SPSS labels across the individual studies in the local question catalogue.",
+        "Find variables by their SPSS labels across the individual studies in the question catalogue (every",
+        "study that publishes an SPSS file; downloaded on first use, catalogue.published.built_at gives its date).",
         "Results include the REO, variable, microdata file and file_index.",
         "Labels are not necessarily the exact questionnaire wording; check ceo_read_document before quoting.",
         "For a trend across waves, use a matching variable from a CEO merged dataset if available.",
@@ -375,7 +376,8 @@ ceo_tools <- function() {
       list(
         query = ellmer::type_string("Words to search in names and labels, e.g. \"valoració del govern\".", required = FALSE),
         alternative_queries = ellmer::type_array(
-          ellmer::type_string(), "Up to six alternative phrasings, preferably in Catalan.", required = FALSE
+          ellmer::type_string(), "Up to six alternative phrasings, preferably in Catalan.",
+          required = FALSE
         ),
         reos = ellmer::type_array(ellmer::type_string(), "Restrict the search to these REO numbers.", required = FALSE),
         limit = ellmer::type_integer("Maximum results, 1 to 100 (default 20).", required = FALSE),

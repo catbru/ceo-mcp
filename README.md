@@ -55,13 +55,15 @@ Les eines d'anàlisi comparteixen aquests paràmetres:
 
 ### Catàleg de preguntes
 
-Abans de fer servir `ceo_search_questions`, prepareu el catàleg amb el mateix directori de memòria cau que fa servir el servidor:
+`ceo_search_questions` fa servir un catàleg de les etiquetes de les variables SPSS de tots els estudis individuals que publiquen microdades. Un [*workflow*](.github/workflows/questions-catalogue.yml) el reconstrueix cada setmana i el publica a la [*release* `questions-catalogue`](https://github.com/jordi-munoz/ceo-mcp/releases/tag/questions-catalogue) (uns 1,2 MB). El servidor el baixa a la primera cerca i en comprova la suma SHA-256; no cal fer res.
+
+Per afegir-hi estudis publicats després del darrer catàleg, o per no dependre de GitHub (`CEO_MCP_QUESTIONS_URL=none`), es pot construir un catàleg local amb el mateix directori de memòria cau que fa servir el servidor:
 
 ```bash
-Rscript -e 'ceomcp::update_questions()'
+Rscript -e 'ceomcp::update_questions(c("1170"))'
 ```
 
-La primera passada descarrega els fitxers SPSS amb enllaç directe. Per limitar-la a uns quants estudis, passeu-ne els REO, per exemple `update_questions(c("1169", "1145"))`. Les cerques posteriors consulten l'índex local.
+Sense números, `update_questions()` descarrega els fitxers SPSS de tots els estudis (prop d'1 GB). Les entrades locals s'afegeixen al catàleg publicat i hi tenen prioritat.
 
 ### Fitxers acumulats
 

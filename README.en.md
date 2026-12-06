@@ -55,13 +55,15 @@ The analysis tools share these arguments:
 
 ### Question catalogue
 
-Before calling `ceo_search_questions`, build the catalogue using the same cache directory as the server:
+`ceo_search_questions` uses a catalogue of the SPSS variable labels of every single study that publishes microdata. A [workflow](.github/workflows/questions-catalogue.yml) rebuilds it every week and publishes it in the [`questions-catalogue` release](https://github.com/jordi-munoz/ceo-mcp/releases/tag/questions-catalogue) (about 1.2 MB). The server downloads it on the first search and checks its SHA-256 checksum; nothing needs to be done.
+
+To add studies published after the latest catalogue, or not to depend on GitHub (`CEO_MCP_QUESTIONS_URL=none`), build a local catalogue with the same cache directory as the server:
 
 ```bash
-Rscript -e 'ceomcp::update_questions()'
+Rscript -e 'ceomcp::update_questions(c("1170"))'
 ```
 
-The first run downloads directly linked SPSS files. Pass individual REOs to limit it to a few studies, for example `update_questions(c("1169", "1145"))`. Subsequent searches use the local index.
+Without REO numbers, `update_questions()` downloads the SPSS files of every study (about 1 GB). Local entries are added to the published catalogue and take precedence.
 
 ### Merged datasets
 

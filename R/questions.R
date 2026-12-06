@@ -139,25 +139,122 @@ QUESTIONS_NO_RESULTS_NOTE <- paste(
   "ceo_read_document(search=...); or search the merged files with ceo_list_variables(reos=[\"all_merged\"], search=...)."
 )
 
-# The catalogue as one search index over all its labels, kept in memory until
-# a catalogue file is added, removed or rewritten. Reading the entries and
-# building the index takes seconds for the whole register; a search on the
-# cached index takes a fraction of that.
-question_index <- function() {
-  paths <- list.files(question_catalogue_dir(), pattern = "^[0-9]+[.]rds$", full.names = TRUE)
-  if (!length(paths)) {
+# ------------------------------------------------- the published catalogue
+#
+# The questions-catalogue workflow publishes the catalogue every week, so that
+# a server downloads about 1 MB instead of every SPSS file. The file is used
+# only if it matches its published SHA-256 checksum, and is checked for a new
+# version at most once per CEO_MCP_QUESTIONS_REFRESH seconds. A failure is
+# remembered for an hour so that searches do not wait on the network each time.
+
+verified_download <- function(url) {
+  hosts <- url_host(url)
+  sums <- download_file(paste0(url, ".sha256"), refresh_after = questions_refresh(), hosts = hosts)
+  expected <- tolower(sub("[[:space:]].*$", "", readLines(sums, n = 1, warn = FALSE)))
+  if (!grepl("^[0-9a-f]{64}$", expected)) stop("The checksum file of the question catalogue is malformed.", call. = FALSE)
+  path <- cache_path(url)
+  matches <- function() file.exists(path) && identical(digest::digest(file = path, algo = "sha256"), expected)
+  if (!matches()) {
+    unlink(c(path, meta_path(path)))
+    download_file(url, hosts = hosts)
+    if (!matches()) {
+      unlink(c(path, meta_path(path)))
+      stop("The downloaded question catalogue does not match its checksum.", call. = FALSE)
+    }
+  }
+  path
+}
+
+# Path of the verified published catalogue; NULL when it is turned off; an
+# error condition when it cannot be had.
+published_questions_file <- function() {
+  url <- questions_url()
+  if (!nzchar(url) || identical(tolower(url), "none")) {
     return(NULL)
   }
-  info <- file.info(paths)
-  key <- paste(paths, info$size, as.numeric(info$mtime), collapse = "|")
+  failed <- .register$questions_failed
+  if (!is.null(failed) && identical(failed$url, url) && Sys.time() < failed$until) {
+    return(failed$error)
+  }
+  result <- tryCatch(verified_download(url), error = function(e) e)
+  if (inherits(result, "error")) {
+    remember_questions_failure(url, result)
+    return(.register$questions_failed$error)
+  }
+  result
+}
+
+remember_questions_failure <- function(url, error) {
+  message <- sprintf("Could not get the published question catalogue (%s)", conditionMessage(error))
+  .register$questions_failed <- list(url = url, until = Sys.time() + 3600, error = simpleError(message))
+}
+
+QUESTION_METADATA_FIELDS <- c("reo", "title", "collection", "fieldwork_start", "file", "file_index")
+
+# Read the published catalogue into entries shaped like the local ones,
+# dropping any study whose number or labels are malformed.
+read_published_questions <- function(path) {
+  doc <- jsonlite::parse_gzjson_raw(readBin(path, "raw", file.size(path)), simplifyVector = FALSE)
+  if (!identical(doc$format, QUESTIONS_EXPORT_FORMAT)) {
+    stop(sprintf("Unsupported question catalogue format: %s", doc$format %||% "none"), call. = FALSE)
+  }
+  scalar <- function(x) (is.character(x) || is.numeric(x)) && length(x) == 1
+  valid <- function(s) {
+    is.character(s$reo) && length(s$reo) == 1 && grepl("^[0-9]+$", s$reo) &&
+      is.list(s$labels) && (!length(s$labels) || !is.null(names(s$labels))) &&
+      all(vapply(s$labels, function(l) is.character(l) && length(l) == 1, logical(1)))
+  }
+  studies <- Filter(valid, doc$studies)
+  entries <- lapply(studies, function(s) {
+    metadata <- s[intersect(QUESTION_METADATA_FIELDS, names(s))]
+    metadata <- metadata[vapply(metadata, scalar, logical(1))]
+    list(version = QUESTION_CATALOGUE_VERSION, metadata = metadata, labels = vapply(s$labels, identity, character(1)))
+  })
+  list(entries = entries, ids = vapply(studies, `[[`, character(1), "reo"), built_at = doc$built_at)
+}
+
+# The catalogue as one search index over all its labels: the published file
+# plus the local entries built with update_questions(), which take precedence
+# for the same study. It is kept in memory until a file is added, removed or
+# rewritten. Reading the entries and building the index takes seconds for the
+# whole register; a search on the cached index takes a fraction of that.
+question_index <- function() {
+  paths <- list.files(question_catalogue_dir(), pattern = "^[0-9]+[.]rds$", full.names = TRUE)
+  published <- published_questions_file()
+  published_path <- if (is.character(published)) published
+  published_error <- if (inherits(published, "error")) conditionMessage(published)
+  if (!length(paths) && is.null(published_path)) {
+    if (!is.null(published_error)) {
+      blocked("%s. Build a catalogue locally with ceomcp::update_questions().", published_error)
+    }
+    blocked("No question catalogue: the published one is turned off (CEO_MCP_QUESTIONS_URL). Run ceomcp::update_questions() before searching.")
+  }
+  files <- c(paths, published_path)
+  info <- file.info(files)
+  key <- paste(files, info$size, as.numeric(info$mtime), collapse = "|")
   hit <- .register$questions
   if (!is.null(hit) && identical(hit$key, key)) {
-    return(hit$value)
+    return(c(hit$value, list(published_error = published_error)))
   }
   entries <- lapply(paths, read_question_entry)
   current <- vapply(entries, function(e) identical(e$version, QUESTION_CATALOGUE_VERSION), logical(1))
   entries <- entries[current]
   entry_ids <- sub("[.]rds$", "", basename(paths[current]))
+  local_studies <- length(entries)
+  catalogue <- list(local_studies = local_studies)
+  if (!is.null(published_path)) {
+    pub <- tryCatch(read_published_questions(published_path), error = function(e) e)
+    if (inherits(pub, "error")) {
+      remember_questions_failure(questions_url(), pub)
+      if (!local_studies) blocked("%s. Build a catalogue locally with ceomcp::update_questions().", conditionMessage(.register$questions_failed$error))
+      published_error <- conditionMessage(.register$questions_failed$error)
+    } else {
+      extra <- !pub$ids %in% entry_ids
+      entries <- c(entries, pub$entries[extra])
+      entry_ids <- c(entry_ids, pub$ids[extra])
+      catalogue$published <- list(url = questions_url(), built_at = pub$built_at, studies = sum(extra))
+    }
+  }
   rows <- unlist(lapply(entries, function(entry) {
     lapply(names(entry$labels), function(variable) {
       c(entry$metadata, list(variable = variable, label = unname(entry$labels[[variable]])))
@@ -167,15 +264,15 @@ question_index <- function() {
     entry_ids = entry_ids,
     row_ids = rep(entry_ids, vapply(entries, function(e) length(e$labels), integer(1))),
     rows = rows,
-    index = if (length(rows)) build_text_index(rows, c(label = 2, variable = 1))
+    index = if (length(rows)) build_text_index(rows, c(label = 2, variable = 1)),
+    catalogue = catalogue
   )
   .register$questions <- list(key = key, value = value)
-  value
+  c(value, list(published_error = published_error))
 }
 
 search_questions <- function(query = NULL, alternative_queries = NULL, reos = NULL, limit = 20, offset = 0) {
   catalogue <- question_index()
-  if (is.null(catalogue)) blocked("No local question catalogue. Run ceomcp::update_questions() before searching.")
   keep <- rep(TRUE, length(catalogue$rows))
   in_scope <- length(catalogue$entry_ids)
   if (!is.null(reos)) {
@@ -217,7 +314,8 @@ search_questions <- function(query = NULL, alternative_queries = NULL, reos = NU
     source = "SPSS variable labels (not verbatim questionnaire wording)",
     indexed_studies_in_scope = in_scope, matched_studies = length(matched_reos),
     matched_labels = total, returned = length(results), offset = offset, results = results,
-    coverage_note = "Counts cover matches in the local catalogue only; labels may include derived variables."
+    coverage_note = "Counts cover matches in the question catalogue only; labels may include derived variables.",
+    catalogue = c(catalogue$catalogue, list(published_error = catalogue$published_error))
   )
   if (offset + length(results) < total) out$next_offset <- offset + length(results)
   if (!total && length(queries)) out$note <- QUESTIONS_NO_RESULTS_NOTE
