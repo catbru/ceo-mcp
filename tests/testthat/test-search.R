@@ -32,10 +32,57 @@ register_rows <- function() {
 }
 
 local_register <- function(rows = register_rows(), env = parent.frame()) {
-  withr::local_envvar(CEO_MCP_CACHE_DIR = withr::local_tempdir(.local_envir = env), .local_envir = env)
+  withr::local_envvar(
+    CEO_MCP_CACHE_DIR = withr::local_tempdir(.local_envir = env), CEO_MCP_QUESTIONS_URL = "none",
+    .local_envir = env
+  )
   .register <- get(".register", envir = asNamespace("ceomcp"))
   .register$index <- list(value = ceomcp:::build_index(rows), expires = Sys.time() + 3600)
-  withr::defer(.register$index <- NULL, envir = env)
+  .register$questions <- NULL
+  .register$questions_failed <- NULL
+  withr::defer(
+    {
+      .register$index <- NULL
+      .register$questions <- NULL
+      .register$questions_failed <- NULL
+    },
+    envir = env
+  )
+}
+
+# A local question catalogue: a named list of REO -> named labels.
+local_questions <- function(entries) {
+  dir <- ceomcp:::question_catalogue_dir()
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  for (reo in names(entries)) {
+    entry <- list(
+      version = 1L, metadata = list(reo = reo, title = paste("Study", reo), file = "x.sav", file_index = 1L),
+      stamp = Sys.time(), labels = entries[[reo]]
+    )
+    saveRDS(entry, file.path(dir, paste0(reo, ".rds")))
+  }
+}
+
+question_fixture <- function() {
+  list(
+    "1145" = c(
+      P25 = "Vol que Catalunya esdevingui un Estat independent?",
+      P26 = "Votaria a favor de la independència de Catalunya en un referèndum?",
+      P27 = "Grau d'acord: Catalunya hauria de ser un estat independent",
+      P28 = "Creu que la independència milloraria l'economia?",
+      EDAT = "Edat"
+    ),
+    "1143" = c(
+      RELIGIO = "Amb independència que sigui practicant o no, quina és la seva religió?",
+      EDAT = "Edat"
+    ),
+    "9999" = c(P1 = "Està a favor de la independència?")
+  )
+}
+
+matched_variables <- function(res, reo) {
+  row <- res$studies[[match(reo, reos(res))]]
+  vapply(row$matched_questions, `[[`, character(1), "variable")
 }
 
 reos <- function(res) vapply(res$studies, `[[`, character(1), "reo")
@@ -50,6 +97,11 @@ test_that("words are stemmed and matched by their form", {
   expect_true(m(stem("independencia"), stem("independentista")))
   expect_false(m(stem("habitatge"), stem("habitants")))
   expect_false(m("bop", "bopa"))
+  # "Catalunya", in most titles and questions, is not "català".
+  expect_false(m(stem("catala"), stem("catalunya")))
+  expect_false(m(stem("catalunya"), stem("catala")))
+  expect_true(m(stem("catala"), stem("catalans")))
+  expect_true(m(stem("catalunya"), stem("catalunya")))
   expect_equal(ceomcp:::search_tokens("L'habitatge i la crisi"), c("habitatge", "crisi"))
 })
 
@@ -218,4 +270,100 @@ test_that("a query matching few studies weighs more than a broad one", {
   expect_equal(reos(res)[1], "1107")
   broad <- vapply(res$studies, function(s) identical(s$found_by, "climàtic"), logical(1))
   expect_true(all(vapply(res$studies[broad], `[[`, numeric(1), "score") < 1))
+})
+
+# ------------------------------------------------- question labels in the search
+
+test_that("question labels find studies whose description does not mention the topic", {
+  local_register()
+  local_questions(question_fixture())
+  res <- ceomcp:::local_search("independència")
+  expect_true(all(c("306", "1145", "1143") %in% reos(res)))
+  # Four matching labels outrank a single passing mention.
+  expect_lt(match("1145", reos(res)), match("1143", reos(res)))
+  expect_equal(res$search$question_labels$studies, 2)
+  expect_null(res$studies[[match("306", reos(res))]]$matched_questions)
+})
+
+test_that("each result lists at most three matching questions", {
+  local_register()
+  local_questions(question_fixture())
+  res <- ceomcp:::local_search("independència")
+  vars <- matched_variables(res, "1145")
+  expect_length(vars, 3)
+  expect_true(all(vars %in% c("P25", "P26", "P27", "P28")))
+  expect_equal(matched_variables(res, "1143"), "RELIGIO")
+  q <- res$studies[[match("1143", reos(res))]]$matched_questions[[1]]
+  expect_match(q$label, "practicant")
+})
+
+test_that("a label matching every term makes a full match, but terms spread over labels do not", {
+  local_register()
+  local_questions(question_fixture())
+  res <- ceomcp:::local_search("religió practicant")
+  expect_equal(reos(res), "1143")
+  expect_equal(res$search$matched, "all terms")
+  res <- ceomcp:::local_search("religió edat")
+  expect_match(res$search$matched, "some terms")
+})
+
+test_that("labels count in fused searches with alternative queries", {
+  local_register()
+  local_questions(question_fixture())
+  res <- ceomcp:::local_search("xyzzy", alternative_queries = "referèndum")
+  expect_equal(reos(res), "1145")
+  expect_equal(res$studies[[1]]$found_by, "referèndum")
+  expect_equal(matched_variables(res, "1145"), "P26")
+})
+
+test_that("long labels are shortened in the middle, keeping the item at their end", {
+  local_register()
+  long <- paste("P25. De cada una de les coses següents, digui", strrep("molt llarg ", 40), "Referèndum")
+  local_questions(list("1145" = c(LLARG = long)))
+  res <- ceomcp:::local_search("referèndum")
+  label <- res$studies[[1]]$matched_questions[[1]]$label
+  expect_lte(nchar(label), 160)
+  expect_match(label, "^P25[.] De cada una")
+  expect_match(label, " … ")
+  expect_match(label, "Referèndum$")
+})
+
+test_that("without a question catalogue the search ignores labels", {
+  local_register()
+  res <- ceomcp:::local_search("referèndum")
+  expect_equal(res$total_matches, 0)
+  expect_null(res$search$question_labels)
+  expect_match(res$note, "not individual[[:space:]]+questions")
+})
+
+test_that("with a catalogue, a failed search says that labels were searched too", {
+  local_register()
+  local_questions(question_fixture())
+  res <- ceomcp:::local_search("xyzzy")
+  expect_equal(res$total_matches, 0)
+  expect_match(res$note, "question labels")
+  expect_no_match(res$note, "not individual")
+})
+
+test_that("labels asked in most studies (demographics, fieldwork) do not make a study about a topic", {
+  local_register()
+  routine <- c(RELIGIO = "121. Amb independència que sigui practicant o no, quina és la seva religió?")
+  others <- stats::setNames(rep(list(routine), 24), as.character(2001:2024))
+  local_questions(c(others, list("1143" = c(RELIGIO = "77. Amb independència que sigui practicant o no, quina és la seva religió?"))))
+  res <- ceomcp:::local_search("independència")
+  expect_false("1143" %in% reos(res))
+  # ceo_search_questions still finds it.
+  expect_true("1143" %in% vapply(ceomcp:::search_questions("religió")$results, `[[`, character(1), "reo"))
+})
+
+test_that("routine labels are those shared by more than a quarter of the studies, ignoring item numbers", {
+  r <- ceomcp:::routine_labels
+  labels <- c("P1. Sexe", "2. Sexe", "3a. Edat", "Edat", "Referèndum")
+  ids <- c("1", "2", "1", "2", "1")
+  expect_equal(r(labels, ids, min_studies = 1), c(TRUE, TRUE, TRUE, TRUE, FALSE))
+  expect_equal(r(labels, ids, min_studies = 2), rep(FALSE, 5))
+  expect_equal(r(character(), character()), logical())
+  # Open-answer companions of a question are the same question.
+  labels <- c("77. Religió?", "121. Religió? Literals (variable anonimitzada)", "Religió? (Literals)")
+  expect_equal(r(labels, c("1", "2", "3"), min_studies = 2), rep(TRUE, 3))
 })

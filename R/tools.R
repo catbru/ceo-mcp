@@ -320,12 +320,16 @@ ceo_tools <- function() {
         "Search the Registre d'Estudis d'Opinió (REO) of the Centre d'Estudis d'Opinió (CEO,",
         "Generalitat de Catalunya): metadata for every registered opinion study, with links to its",
         "documents and, where published, its anonymised microdata. The search covers study titles,",
-        "objectives, summaries and descriptors (not individual questions); it ignores accents and word",
-        "endings and adds Catalan, Spanish and English synonyms. The matching is by words, not by meaning:",
-        "for a topic, pass alternative_queries with other ways the register may describe it. Each result's",
-        "found_by lists the queries that found it. No match does not mean a topic was never",
-        "asked. Use ceo_search_questions to search labels across indexed individual studies, or",
-        "ceo_list_variables(reos=[\"all_merged\"]) for the variables in downloaded merged files.", WORKFLOW
+        "objectives, summaries and descriptors and, for studies with SPSS microdata (about 270), the labels",
+        "of their questions; it ignores accents and word endings and adds Catalan, Spanish and English",
+        "synonyms. A study found through its questions lists up to three in matched_questions; a match in",
+        "the title or descriptors counts more than matching questions. The matching is by words, not by",
+        "meaning: for a topic, pass alternative_queries with other ways the register may describe it. Each",
+        "result's found_by lists the queries that found it. No match does not mean a topic was never",
+        "asked: older studies without",
+        "microdata are searched by their description only. Use ceo_search_questions to list the matching",
+        "questions of each study, or ceo_list_variables(reos=[\"all_merged\"]) for the variables in",
+        "downloaded merged files.", WORKFLOW
       ),
       list(
         query = ellmer::type_string(paste(

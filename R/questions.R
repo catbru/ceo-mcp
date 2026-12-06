@@ -260,11 +260,13 @@ question_index <- function() {
       c(entry$metadata, list(variable = variable, label = unname(entry$labels[[variable]])))
     })
   }), recursive = FALSE) %||% list()
+  row_ids <- rep(entry_ids, vapply(entries, function(e) length(e$labels), integer(1)))
   value <- list(
     entry_ids = entry_ids,
-    row_ids = rep(entry_ids, vapply(entries, function(e) length(e$labels), integer(1))),
+    row_ids = row_ids,
     rows = rows,
     index = if (length(rows)) build_text_index(rows, c(label = 2, variable = 1)),
+    routine = routine_labels(vapply(rows, function(r) r$label %||% "", character(1)), row_ids),
     catalogue = catalogue
   )
   .register$questions <- list(key = key, value = value)

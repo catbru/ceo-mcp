@@ -22,7 +22,7 @@ All tools are read-only.
 
 | Tool | Purpose |
 |---|---|
-| `ceo_search_studies` | Search the register by text, collection (Baròmetres, Òmnibus, ...), thematic descriptor, fieldwork years, methodology, promoter, and availability of microdata. Searches a local copy of the register ignoring accents and word forms, with Catalan, Spanish and English synonyms. The assistant can add reformulations of the query (`alternative_queries`), which are searched and fused with it. Explains empty results. |
+| `ceo_search_studies` | Search the register by text, collection (Baròmetres, Òmnibus, ...), thematic descriptor, fieldwork years, methodology, promoter, and availability of microdata. Searches a local copy of the register ignoring accents and word forms, with Catalan, Spanish and English synonyms. Also searches the question labels of studies that publish SPSS microdata and shows the matching questions (`matched_questions`). The assistant can add reformulations of the query (`alternative_queries`), which are searched and fused with it. Explains empty results. |
 | `ceo_search_questions` | Search SPSS variable names and labels across a local catalogue of studies. Returns the REO, variable and source file. Labels can differ from the wording in the questionnaire. |
 | `ceo_get_study` | Full record for one or more REO numbers: fieldwork, universe, sample, sampling error, links to all documents and microdata files, and the merged files that also hold the study. |
 | `ceo_read_document` | Text of a questionnaire, technical sheet, report (PDF) or statistical tables (.xls, .xlsx, .csv), page by page, or snippets around a search term. |

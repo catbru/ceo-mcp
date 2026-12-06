@@ -258,7 +258,7 @@ Per a cada eina s'indica què fa, els paràmetres principals i un exemple real. 
 
 ### 6.1 `ceo_search_studies`: cercar estudis
 
-La cerca es fa sobre una còpia local del registre sencer (uns 2 MB), que el servidor desa a la memòria cau i renova cada hora. Busca al títol, els objectius, el resum, els descriptors, la col·lecció i el promotor de cada estudi, i:
+La cerca es fa sobre una còpia local del registre sencer (uns 2 MB), que el servidor desa a la memòria cau i renova cada hora. Busca al títol, els objectius, el resum, els descriptors, la col·lecció i el promotor de cada estudi i, als estudis que publiquen microdades SPSS (uns 270), també a les etiquetes de les seves preguntes. A més:
 
 * no distingeix accents ni majúscules: `independencia` troba `independència`;
 * reconeix les formes de les paraules: `climàtica` troba `climàtic`, i `conspiració` troba `conspiratives`;
@@ -266,9 +266,17 @@ La cerca es fa sobre una còpia local del registre sencer (uns 2 MB), que el ser
 
 Les paraules escrites puntuen més que els sinònims, i els resultats s'ordenen per rellevància. El camp `search.interpreted_as` del resultat mostra com s'ha interpretat la consulta.
 
-**Consultes alternatives.** La cerca compara paraules, no significats: `racisme` no troba l'"Enquesta sobre les discriminacions a Catalunya", i `independència` no troba els Baròmetres d'Opinió Política, que en pregunten però no ho diuen a la seva descripció. Per això l'assistent pot enviar, a més de la consulta, fins a sis reformulacions (`alternative_queries`): sinònims, termes més amplis o més concrets, conceptes relacionats i les sèries d'estudis que solen tractar el tema. Cada consulta es busca per separat i els resultats es combinen: puja l'estudi que troben diverses consultes, i una consulta que troba pocs estudis pesa més que una que en troba molts. Les alternatives es busquen sense els sinònims del servidor, perquè ja són l'expansió que fa l'assistent. Cada resultat porta `found_by`, amb les consultes que l'han trobat.
+**Preguntes dels estudis.** Les descripcions dels òmnibus i dels Baròmetres no diuen tots els temes que pregunten. Per això la cerca també mira les etiquetes de les preguntes, del mateix catàleg que fa servir `ceo_search_questions` (vegeu l'[apartat 6.2](#62-ceo_search_questions-cercar-preguntes-entre-estudis)). Les regles són aquestes:
 
-**Important:** la cerca arriba fins a l'estudi, no fins a cada pregunta. Que una cerca no trobi res no vol dir que el tema no s'hagi preguntat mai: els Baròmetres, els òmnibus i el panel inclouen preguntes de molts temes que no surten a la seva descripció. En aquest cas, busqueu la pregunta a les etiquetes dels estudis individuals amb `ceo_search_questions` (vegeu l'[apartat 6.2](#62-ceo_search_questions-cercar-preguntes-entre-estudis)) o dins dels fitxers acumulats amb `ceo_list_variables` (vegeu l'[apartat 6.6](#66-ceo_list_variables-buscar-variables)).
+* **Una pregunta ha de contenir tots els termes de la consulta.** Amb `parlar català` compta «Fins a quin punt considera que sap parlar català?», però no «Ha sentit parlar de l'Oficina Antifrau?».
+* **Les preguntes que surten a més d'una quarta part dels estudis no compten.** Són preguntes com el sexe, l'edat, la província, la llengua de l'entrevista o la religió («Amb independència que sigui practicant o no…»).
+* **Cada pregunta coincident suma una mica de puntuació, fins a un màxim de cinc preguntes.** Amb cinc preguntes, un estudi suma la meitat del que suma un estudi que porta la paraula al títol.
+
+Cada estudi trobat per les preguntes porta, a `matched_questions`, fins a tres variables d'exemple amb la seva etiqueta. Les etiquetes llargues s'escurcen pel mig, perquè als ítems d'una bateria el tema sol ser al final. El camp `search.question_labels` diu quants estudis del registre tenen preguntes al catàleg i de quan és el catàleg. Si el catàleg no es pot baixar, la cerca es fa només amb les descripcions.
+
+**Consultes alternatives.** La cerca compara paraules, no significats: `racisme` no troba l'"Enquesta sobre les discriminacions a Catalunya", que no fa servir aquesta paraula ni a la descripció ni a les preguntes. Per això l'assistent pot enviar, a més de la consulta, fins a sis reformulacions (`alternative_queries`): sinònims, termes més amplis o més concrets, conceptes relacionats i les sèries d'estudis que solen tractar el tema. Cada consulta es busca per separat i els resultats es combinen: puja l'estudi que troben diverses consultes, i una consulta que troba pocs estudis pesa més que una que en troba molts. Els òmnibus pregunten de gairebé tot, i les alternatives genèriques els troben tots per les preguntes. Per això, quan una consulta troba un estudi només per les preguntes, aquesta coincidència compta una quarta part a l'hora de combinar els resultats. Les alternatives es busquen sense els sinònims del servidor, perquè ja són l'expansió que fa l'assistent. Cada resultat porta `found_by`, amb les consultes que l'han trobat.
+
+**Important:** la cerca per preguntes només arriba als estudis que publiquen microdades SPSS. Els estudis més antics, i els que no en publiquen, es busquen només per la seva descripció. Per tant, que una cerca no trobi res no vol dir que el tema no s'hagi preguntat mai. Per veure totes les preguntes coincidents d'un estudi, feu servir `ceo_search_questions` (vegeu l'[apartat 6.2](#62-ceo_search_questions-cercar-preguntes-entre-estudis)). Per buscar dins dels fitxers acumulats, feu servir `ceo_list_variables` (vegeu l'[apartat 6.6](#66-ceo_list_variables-buscar-variables)).
 
 | Paràmetre | Què fa |
 |---|---|
@@ -316,45 +324,75 @@ Les paraules escrites puntuen més que els sinònims, i els resultats s'ordenen 
 
 ```json
 {
-  "total_matches": 1,
+  "total_matches": 163,
   "studies": [
     {"reo": "1125",
      "title": "Enquesta sobre actituds i preferències envers l'habitatge a Catalunya. 2025",
-     "collection": "Sociopolítics", "collection_mode": "autoadministrada",
-     "sample_size": 3274, "has_microdata": true, ...}
+     "collection": "Sociopolítics", "sample_size": 3274, "has_microdata": true, "score": 6.5,
+     "matched_questions": [
+       {"variable": "RELACIO_HABITATGE", "label": "10. Actualment, quina és la seva situació pel que fa a l’habitatge? Vostè..."}, ...]},
+    {"reo": "1173", "title": "Enquesta sobre percepcions i actituds davant el canvi climàtic. 2026", "score": 1.5,
+     "matched_questions": [
+       {"variable": "SALIENCY_HABITATGE", "label": "10. De les següents preocupacions que existeixen actualment a Catalunya, quines creu que són les més importants? L’habitatge"}, ...]},
+    ...
   ]
 }
 ```
 
-La mateixa consulta en castellà, `{"query": "vivienda", "has_microdata": true, "ceo_own_only": true}`, troba el mateix estudi, i el resultat explica per què:
+L'enquesta d'habitatge surt primera perquè en parla al títol. Al darrere hi ha estudis que en fan alguna pregunta: el de canvi climàtic, òmnibus i Baròmetres.
+
+La mateixa consulta en castellà, `{"query": "vivienda", "has_microdata": true, "ceo_own_only": true}`, troba els mateixos estudis, i el resultat explica per què:
 
 ```json
 "search": {
   "mode": "local copy of the register (accent- and word-form-insensitive, with synonyms)",
+  "question_labels": {"studies": 268, "built_at": "2026-12-06T16:42:35Z"},
   "matched": "all terms",
   "interpreted_as": [{"term": "vivienda", "also_matches": ["habitatge", "housing", "lloguer", "alquiler"]}]
 }
 ```
 
-**Exemple amb consultes alternatives.** *"Hi ha enquestes sobre racisme?"* Sola, la consulta `racisme` només troba un estudi de 1999. Amb alternatives:
+**Exemple d'un tema que només surt a les preguntes.** *"Hi ha enquestes que preguntin per l'eutanàsia?"* Cap estudi no en parla a la descripció, però cinc en tenen alguna pregunta:
 
 ```json
-{"query": "racisme", "alternative_queries": ["discriminació", "xenofòbia", "immigració", "convivència", "diversitat"], "limit": 4}
+{"query": "eutanàsia", "limit": 3}
 ```
 
 ```json
 "studies": [
-  {"reo": "317", "title": "Els ajuntaments i la immigració. 1999", "score": 1.55, "found_by": ["racisme", "immigració"]},
-  {"reo": "213", "title": "Enquesta: \"Cap a una Catalunya plural: la societat catalana en un futur intercultural\". Novembre 2000",
-   "score": 0.87, "found_by": ["immigració", "convivència", "diversitat"]},
-  {"reo": "1113", "title": "Enquesta sobre les discriminacions a Catalunya. 2023", "score": 0.81, "found_by": ["discriminació"]},
-  {"reo": "1010", "title": "Enquesta metodològica i d'actituds sociopolítiques. 2021", "score": 0.74, "found_by": ["discriminació"]}
+  {"reo": "737", "title": "Mesura de les identitats. Anàlisi d'escales de mesura mitjançant una enquesta experimental no representativa. 2013",
+   "score": 0.6, "matched_questions": [
+     {"variable": "P25_1", "label": "P25. De cada una de les coses següents, digui, per favor, si pensa que sempre es pot justificar … ida d’una persona amb una malaltia incurable (eutanàsia direct"}, ...]},
+  {"reo": "1078", "title": "Enquesta sobre valors a Catalunya, 2023", "score": 0.3, "matched_questions": [
+     {"variable": "MDBS_EUTANASIA", "label": "50l. Fins a quin punt es poden justificar o no les situacions següents? L’eutanàsia (deixar morir algú que té una malaltia incurable)"}]},
+  {"reo": "1011", "title": "Òmnibus de la Generalitat de Catalunya. 2021", "score": 0.3, "matched_questions": [
+     {"variable": "SLT_ACORD_REGULACIO_EUTANASIA", "label": "66. Està vostè molt d’acord, d’acord, en desacord o molt en desacord en l’entrada en vigor de la legislació i regulació de l’eutanàsia?"}]}
 ]
 ```
 
-`search.queries` diu quants estudis ha trobat cada consulta (`racisme`, 1; `discriminació`, 4; `xenofòbia`, cap; `immigració`, 25...).
+**Exemple amb consultes alternatives.** *"Hi ha enquestes sobre racisme?"* Sola, la consulta `racisme` troba l'estudi de 1999 que en parla a la descripció i els que en fan alguna pregunta, però no l'"Enquesta sobre les discriminacions a Catalunya". Amb alternatives:
 
-**Exemple sense resultats.** Quan no hi ha cap coincidència, el resultat porta una nota (`note`) que recorda que la cerca és a nivell d'estudi i proposa alternatives: termes més amplis, menys filtres o la cerca de variables als fitxers acumulats.
+```json
+{"query": "racisme", "alternative_queries": ["discriminació", "xenofòbia", "immigració", "convivència", "diversitat"], "limit": 5}
+```
+
+```json
+"studies": [
+  {"reo": "317", "title": "Els ajuntaments i la immigració. 1999", "score": 1.42, "found_by": ["racisme", "immigració"]},
+  {"reo": "1072", "title": "Enquesta sobre convivència i cohesió a Catalunya. 2023", "score": 1.06,
+   "found_by": ["racisme", "discriminació", "immigració", "convivència", "diversitat"],
+   "matched_questions": [{"variable": "P46_7", "label": "P46g. En quin grau les següents qüestions et generen preocupació? Racisme"}, ...]},
+  {"reo": "638", "title": "Percepció dels catalans i catalanes sobre la Immigració. 2010", "score": 0.98,
+   "found_by": ["racisme", "xenofòbia", "immigració"], "matched_questions": [...]},
+  {"reo": "1010", "title": "Enquesta metodològica i d'actituds sociopolítiques. 2021", "score": 0.83,
+   "found_by": ["discriminació", "immigració", "convivència"], "matched_questions": [...]},
+  {"reo": "1113", "title": "Enquesta sobre les discriminacions a Catalunya. 2023", "score": 0.81, "found_by": ["discriminació"]}
+]
+```
+
+`search.queries` diu quants estudis ha trobat cada consulta, comptant-hi els que ha trobat per les preguntes: `racisme`, 63; `discriminació`, 80; `xenofòbia`, 9; `immigració`, 135...
+
+**Exemple sense resultats.** Quan no hi ha cap coincidència, el resultat porta una nota (`note`). La nota recorda que els estudis sense microdades es busquen només per la descripció, i proposa alternatives: termes més amplis, menys filtres o la cerca de variables als fitxers acumulats.
 
 Si la còpia local no es pot descarregar ni llegir, el servidor fa la cerca literal del portal de dades obertes, que sí que distingeix accents i formes de les paraules, i ho indica a `search.mode`.
 
@@ -416,7 +454,7 @@ Amb un catàleg de prova de cinc estudis, la cerca troba 106 etiquetes en tots c
 
 **Sense resultats.** Si no troba res, el resultat porta una nota (`note`) que recorda què cobreix el catàleg i proposa alternatives: altres paraules, la cerca d'estudis i dels seus qüestionaris, o la cerca als fitxers acumulats. Per exemple, `"teories conspiratives"` no troba res a l'enquesta de postveritat (REO 1143), perquè les etiquetes d'aquests ítems estan tallades.
 
-**Rendiment.** La primera cerca de cada sessió llegeix el catàleg i construeix l'índex: amb el catàleg sencer, uns deu segons (uns quants més la primera vegada, si cal baixar-lo). Les cerques següents fan servir l'índex en memòria i triguen menys d'un segon. L'índex es torna a construir sol si el catàleg canvia.
+**Rendiment.** La primera cerca de cada sessió, sigui d'estudis o de preguntes, llegeix el catàleg i construeix l'índex. Amb el catàleg sencer, triga uns deu segons, i uns quants més la primera vegada, si cal baixar-lo. Les cerques següents fan servir l'índex en memòria i triguen menys d'un segon; una cerca d'estudis, unes tres dècimes. L'índex es torna a construir sol si el catàleg canvia.
 
 ### 6.3 `ceo_get_study`: fitxa completa d'un estudi
 
@@ -1294,7 +1332,7 @@ Totes les opcions són variables d'entorn opcionals.
 | `CEO_MCP_MAX_DOWNLOAD_MB` | `500` | Mida màxima d'una descàrrega. |
 | `CEO_MCP_REGISTRY_TTL` | `3600` | Segons que es guarden les consultes al registre, la còpia local del registre (`register.json`, a la memòria cau) i el catàleg de fitxers acumulats. |
 | `CEO_MCP_MERGED_REFRESH` | `86400` | Segons entre comprovacions de si hi ha una versió nova d'un fitxer acumulat (per defecte, un dia). |
-| `CEO_MCP_QUESTIONS_URL` | el fitxer de la *release* `questions-catalogue` del repositori | Adreça del catàleg de preguntes publicat. Amb `none`, no es baixa i només es fa servir el catàleg local (`update_questions()`). |
+| `CEO_MCP_QUESTIONS_URL` | el fitxer de la *release* `questions-catalogue` del repositori | Adreça del catàleg de preguntes publicat. Amb `none`, no es baixa i només es fa servir el catàleg local (`update_questions()`). Sense cap catàleg, `ceo_search_studies` busca només a les descripcions. |
 | `CEO_MCP_QUESTIONS_REFRESH` | `86400` | Segons entre comprovacions de si hi ha un catàleg de preguntes nou. |
 | `CEO_MCP_HTTP_TIMEOUT` | `60` | Temps màxim d'espera de les consultes al registre, en segons. |
 | `CEO_MCP_DOWNLOAD_TIMEOUT` | `300` | Temps màxim d'espera de les descàrregues, en segons. |

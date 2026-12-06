@@ -6,7 +6,8 @@
 # here, ignoring accents and case, matching word forms through a light
 # Catalan/Spanish stemmer, and expanding a few synonyms in Catalan, Spanish
 # and English. The search covers study titles, objectives, summaries,
-# descriptors, collections and promoters, not individual questions.
+# descriptors, collections and promoters and, when the question catalogue is
+# available, the labels of the questions of studies with SPSS microdata.
 
 SEARCH_FIELD_WEIGHTS <- c(title = 3, descriptors = 2, objectives = 1, summary = 1, collection = 1, promoter = 0.5)
 
@@ -59,7 +60,10 @@ stem_matches <- function(s, vocab) {
     common[same] <- j
   }
   shorter <- pmin(nchar(vocab), nchar(s))
-  vocab == s | (common >= 5 & common >= ceiling(0.8 * shorter))
+  # "Catalunya", in most titles and questions, matches only its own family:
+  # "catal" (català) would otherwise match it as a prefix.
+  same_family <- startsWith(vocab, "catalun") == startsWith(s, "catalun")
+  vocab == s | (common >= 5 & common >= ceiling(0.8 * shorter) & same_family)
 }
 
 #' The register as an in-memory index, from the disk copy or the API.
@@ -242,6 +246,14 @@ NO_RESULTS_NOTE <- paste(
   "ceo_list_variables(reos=[\"all_merged\"], search=...)."
 )
 
+NO_RESULTS_NOTE_WITH_QUESTIONS <- paste(
+  "No study matched. The search covers study titles, objectives, summaries and descriptors, and the",
+  "question labels of the studies that publish SPSS microdata; it ignores accents and word endings and",
+  "adds some Catalan, Spanish and English synonyms. Older studies without microdata are searched by their",
+  "description only. Try broader or alternative terms, remove filters, or search the questions of the",
+  "merged files with ceo_list_variables(reos=[\"all_merged\"], search=...)."
+)
+
 # Alternative queries: reformulations sent by the assistant (synonyms, broader
 # or related terms, names of study series), which supply the semantic matching
 # that a lexical search lacks. Each query is ranked on its own and the rankings
@@ -262,11 +274,110 @@ search_queries <- function(query = NULL, alternatives = NULL) {
   utils::head(queries, 1 + MAX_ALTERNATIVE_QUERIES)
 }
 
+# Question labels. Studies with microdata are also searched through the
+# labels of their SPSS variables (the catalogue of ceo_search_questions), which
+# name the topics of omnibus and barometer studies that their descriptions
+# leave out. Only labels that match every term of a query count: terms spread
+# over different questions, or a common word in an unrelated question ("Ha
+# sentit parlar de...") do not make a study about a topic. Matching labels
+# add QUESTION_FIELD_WEIGHT per term, saturating at QUESTION_SATURATION
+# labels so that a long questionnaire does not outweigh the study's own
+# description, and make the study a full match.
+#
+# Omnibus questionnaires touch on almost everything, so broad alternative
+# queries find them all through their labels; in the fusion of several
+# queries, a study found by a query only through its labels counts
+# LABEL_ONLY_FUSION_WEIGHT of a study whose description matches, and the
+# specificity of a query is measured on the descriptions. The values are
+# tuned with dev/search-benchmark.
+QUESTION_FIELD_WEIGHT <- 1.5
+QUESTION_SATURATION <- 5
+LABEL_ONLY_FUSION_WEIGHT <- 0.25
+MAX_MATCHED_QUESTIONS <- 3
+MATCHED_LABEL_CHARS <- 160
+
+# Labels asked in more than a quarter of the studies are routine: sex, age,
+# province, the interview language, the interviewer's notes, or the religion
+# question that starts "Amb independència que...". They say nothing about
+# what a study is about, so the study search ignores them (ceo_search_questions
+# does not). Topical questions repeated in a series, such as the independence
+# question of the BOP, are in fewer than a fifth. Item numbers ("P25.",
+# "121.") are ignored when comparing labels.
+ROUTINE_LABEL_SHARE <- 0.25
+ROUTINE_LABEL_MIN_STUDIES <- 20
+
+routine_labels <- function(labels, ids, share = ROUTINE_LABEL_SHARE, min_studies = ROUTINE_LABEL_MIN_STUDIES) {
+  if (!length(labels)) {
+    return(logical())
+  }
+  key <- sub("^\\S*[0-9]\\S*\\s+", "", trim(labels), perl = TRUE)
+  key <- gsub("[^a-z]+", " ", normalise_text(key), perl = TRUE)
+  # Open answers of a question: "... Literals (variable anonimitzada)".
+  key <- trim(gsub("\\b(literals?|variable anonimitzada)\\b", " ", key, perl = TRUE))
+  studies <- tapply(ids, key, function(x) length(unique(x)))
+  as.vector(studies[key] > max(min_studies, share * length(unique(ids))))
+}
+
+# The question catalogue, with each label linked to its study in the register
+# index (NA for studies not in it, and for routine labels), or NULL if there
+# is no catalogue.
+study_questions <- function(index) {
+  catalogue <- tryCatch(question_index(), error = function(e) NULL)
+  if (is.null(catalogue$index)) {
+    return(NULL)
+  }
+  reos <- sub("^0+", "", vapply(index$studies, `[[`, character(1), "reo"))
+  study <- match(catalogue$row_ids, reos)
+  study[catalogue$routine %||% FALSE] <- NA_integer_
+  list(
+    index = catalogue$index, rows = catalogue$rows, study = study,
+    info = compact(list(
+      studies = length(unique(stats::na.omit(study))),
+      built_at = catalogue$catalogue$published$built_at
+    ))
+  )
+}
+
 # Score of every study for one query, and whether it matched all its terms.
-score_query <- function(index, query, synonyms = TRUE) {
+# With `questions`, also whether its description matched (`described`, for
+# the fusion) and the labels that matched every term, best first.
+score_query <- function(index, query, synonyms = TRUE, questions = NULL) {
   concepts <- query_concepts(query, synonyms)
   scores <- lapply(concepts, function(c) concept_scores(index, c))
-  list(concepts = concepts, score = Reduce(`+`, scores), all_terms = Reduce(`&`, lapply(scores, `>`, 0)))
+  score <- Reduce(`+`, scores)
+  all_terms <- Reduce(`&`, lapply(scores, `>`, 0))
+  run <- list(concepts = concepts)
+  if (!is.null(questions) && length(concepts)) {
+    run$described <- list(all = all_terms, any = score > 0)
+    label_scores <- lapply(concepts, function(c) concept_scores(questions$index, c))
+    hits <- which(!is.na(questions$study) & Reduce(`&`, lapply(label_scores, `>`, 0)))
+    asked <- tabulate(questions$study[hits], nbins = length(index$studies))
+    score <- score + length(concepts) * QUESTION_FIELD_WEIGHT * pmin(1, asked / QUESTION_SATURATION)
+    all_terms <- all_terms | asked > 0
+    run$questions <- hits[base::order(-Reduce(`+`, label_scores)[hits])]
+  }
+  c(run, list(score = score, all_terms = all_terms))
+}
+
+# The best matching labels of study `i` over one or more query runs.
+matched_questions <- function(i, runs, questions) {
+  hits <- unique(unlist(lapply(runs, function(r) r$questions[questions$study[r$questions] == i])))
+  lapply(utils::head(hits, MAX_MATCHED_QUESTIONS), function(h) {
+    label <- questions$rows[[h]]$label
+    list(variable = questions$rows[[h]]$variable, label = short_label(label))
+  })
+}
+
+# Long labels keep their start (the question) and their end, where batteries
+# name the item ("... si es pot justificar ...: L'eutan\u00e0sia").
+short_label <- function(label, max_chars = MATCHED_LABEL_CHARS) {
+  n <- nchar(label)
+  if (n <= max_chars) {
+    return(label)
+  }
+  head <- ceiling(0.6 * (max_chars - 3))
+  tail <- max_chars - 3 - head
+  paste0(trim(substr(label, 1, head)), " \u2026 ", trim(substr(label, n - tail + 1, n)))
 }
 
 interpreted_as <- function(concepts) lapply(concepts, function(c) compact(list(term = c$text, also_matches = c$alternatives)))
@@ -280,9 +391,11 @@ fuse_queries <- function(runs, keep) {
   for (i in seq_along(runs)) {
     hit <- keep & (if (full) runs[[i]]$all_terms else runs[[i]]$score > 0)
     if (!any(hit)) next
+    described <- runs[[i]]$described[[if (full) "all" else "any"]] %||% hit
     rank <- rank(-runs[[i]]$score[hit], ties.method = "min")
-    specificity <- log1p(sum(keep) / sum(hit)) / log1p(sum(keep))
-    score[hit] <- score[hit] + specificity * (RRF_K + 1) / (RRF_K + rank)
+    specificity <- log1p(sum(keep) / max(1, sum(hit & described))) / log1p(sum(keep))
+    weight <- ifelse(described[hit], 1, LABEL_ONLY_FUSION_WEIGHT)
+    score[hit] <- score[hit] + weight * specificity * (RRF_K + 1) / (RRF_K + rank)
     found[hit, i] <- TRUE
   }
   list(score = score, found = found, full = full)
@@ -302,9 +415,13 @@ local_search <- function(query = NULL, collection = NULL, descriptor = NULL, yea
   search <- list(mode = "local copy of the register (accent- and word-form-insensitive, with synonyms)")
   queries <- search_queries(query, alternative_queries)
   has_query <- length(queries) > 0
+  questions <- if (has_query) study_questions(index)
+  if (!is.null(questions)) search$question_labels <- questions$info
   found <- NULL
+  runs <- list()
   if (length(queries) == 1) {
-    run <- score_query(index, queries)
+    run <- score_query(index, queries, questions = questions)
+    runs <- list(run)
     score <- run$score
     if (any(keep & run$all_terms)) {
       keep <- keep & run$all_terms
@@ -318,7 +435,9 @@ local_search <- function(query = NULL, collection = NULL, descriptor = NULL, yea
     # The alternatives are the assistant's own expansion: searched without the
     # built-in synonyms, which would turn them all into the same ranking.
     has_own_query <- length(stems(query)) > 0
-    runs <- lapply(seq_along(queries), function(i) score_query(index, queries[[i]], synonyms = i == 1 && has_own_query))
+    runs <- lapply(seq_along(queries), function(i) {
+      score_query(index, queries[[i]], synonyms = i == 1 && has_own_query, questions = questions)
+    })
     fused <- fuse_queries(runs, keep)
     score <- fused$score
     found <- fused$found
@@ -352,10 +471,14 @@ local_search <- function(query = NULL, collection = NULL, descriptor = NULL, yea
     row <- summary_row(studies[[i]])
     if (has_query) row$score <- round(score[i], 2)
     if (!is.null(found)) row$found_by <- queries[found[i, ]]
+    if (!is.null(questions)) {
+      hits <- matched_questions(i, if (is.null(found)) runs else runs[found[i, ]], questions)
+      if (length(hits)) row$matched_questions <- hits
+    }
     row
   })
   out <- list(total_matches = total, returned = length(rows), offset = offset, order = order, studies = rows, search = search)
   if (offset + length(rows) < total) out$next_offset <- offset + length(rows)
-  if (!total) out$note <- NO_RESULTS_NOTE
+  if (!total) out$note <- if (is.null(questions)) NO_RESULTS_NOTE else NO_RESULTS_NOTE_WITH_QUESTIONS
   out
 }
