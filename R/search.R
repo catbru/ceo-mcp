@@ -69,14 +69,25 @@ stem_matches <- function(s, vocab) {
 #' The register as an in-memory index, from the disk copy or the API.
 #'
 #' Returns NULL when neither is available, so that callers can fall back to
-#' querying the API.
-register_index <- function() {
+#' querying the API. With `network = FALSE`, only the copy in memory or on
+#' disk is used, however old: for details such as wave dates, which are not
+#' worth a download.
+register_index <- function(network = TRUE) {
   hit <- .register$index
   if (!is.null(hit) && hit$expires > Sys.time()) {
     return(hit$value)
   }
   path <- file.path(cache_dir(), "register.json")
   fresh <- file.exists(path) && as.numeric(Sys.time()) - as.numeric(file.mtime(path)) < registry_ttl()
+  if (!network) {
+    rows <- if (file.exists(path)) tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+    if (!length(rows)) {
+      return(NULL)
+    }
+    index <- build_index(rows)
+    if (fresh) .register$index <- list(value = index, expires = Sys.time() + registry_ttl())
+    return(index)
+  }
   rows <- if (fresh) tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
   if (!length(rows)) {
     rows <- tryCatch(http_get_json(REGISTRY_RESOURCE_URL, list(`$limit` = 50000, `$order` = "reo")), error = function(e) NULL)

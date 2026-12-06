@@ -901,11 +901,11 @@ Cada ítem va de l'1 ("completament falsa") al 7 ("completament certa"), i el 4 
 
 ### 6.11 `ceo_trend`: una pregunta onada a onada
 
-Calcula la distribució d'una variable a cada onada d'un fitxer acumulat. Per a cada onada dona el número REO, el número de baròmetre, l'any i el mes, la base, el disseny i el percentatge i l'interval de confiança de cada categoria. Cada onada s'estima amb el seu propi disseny. Les onades del fitxer en què no es va fer la pregunta apareixen a part, a `waves_without_data`; això inclou les onades on tothom té el codi "Valor perdut per no realització de la pregunta".
+Calcula la distribució d'una variable a cada onada d'un fitxer acumulat. Per a cada onada dona el número REO, el títol de l'estudi i les dates del treball de camp (`fieldwork_start`, `fieldwork_end`), el número de baròmetre, l'any i el mes, la base, el disseny i el percentatge i l'interval de confiança de cada categoria. El títol i les dates surten de la còpia local del registre; si encara no n'hi ha cap (per exemple, si no s'ha fet cap cerca), no hi són, però hi ha l'any i el mes quan el fitxer els porta. Cada onada s'estima amb el seu propi disseny. Les onades del fitxer en què no es va fer la pregunta apareixen a part, a `waves_without_data`; això inclou les onades on tothom té el codi "Valor perdut per no realització de la pregunta".
 
 Per saber si un canvi entre onades és significatiu, no mireu si els intervals se solapen: feu servir `ceo_compare` amb `"by": "REO"` (apartat 6.12). A l'enquesta longitudinal, les onades comparteixen persones; el resultat ho recorda amb `method.panel_note`, i `ceo_panel_change` (apartat 6.13) compara les mateixes persones.
 
-Accepta els mateixos paràmetres que `ceo_frequencies`, i `wave` si les onades s'identifiquen amb una variable diferent de `REO`.
+Accepta els mateixos paràmetres que `ceo_frequencies`, i `wave` si les onades s'identifiquen amb una variable diferent de `REO`. Un filtre sobre la variable d'onada tria les onades: amb `"filters": "REO=1145,1167,1169"` la tendència només té aquestes tres. Els altres filtres s'apliquen dins de cada onada.
 
 **Exemple.** *"Com ha evolucionat el suport a la independència als Baròmetres presencials, sense NS/NC?"*
 
@@ -921,11 +921,14 @@ Accepta els mateixos paràmetres que `ceo_frequencies`, i `wave` si les onades s
      "percent": [47.91, 52.09], "ci_low": [45.12, 49.29], "ci_high": [50.71, 54.88],
      "design": "weights only, treated as weighted simple random sampling (design variables missing for 1832 analysed cases)"},
     ...
-    {"wave": 1169, "bop_num": 65, "any": 2026, "mes": 9, "n_unweighted": 1870, "n_weighted": 1870,
+    {"wave": 1169, "study": "Baròmetre d'Opinió Política. 2a onada 2026",
+     "fieldwork_start": "2026-09-01", "fieldwork_end": "2026-10-05",
+     "bop_num": 65, "any": 2026, "mes": 9, "n_unweighted": 1870, "n_weighted": 1870,
      "percent": [46.47, 53.53], "ci_low": [44.11, 51.15], "ci_high": [48.85, 55.89],
      "design": "clusters: SECCIO_TEORICA; strata: CLUSTER_24; within each wave (REO)"}
   ],
-  "waves_without_data": [746, 758]
+  "waves_without_data": [746, 758],
+  "source_note": "Font: Centre d'Estudis d'Opinió (CEO), fitxer acumulat bop_presencial (...). Càlcul propi a partir de les microdades: ponderat amb PONDERA; n = ... per onada; intervals de confiança del 95%. No són xifres oficials del CEO."
 }
 ```
 
@@ -1268,6 +1271,27 @@ Per a dades de fitxers acumulats:
 > Centre d'Estudis d'Opinió. *Baròmetre d'Opinió Política: microdades acumulades, enquestes presencials* (onades REO 1145 a 1169). Generalitat de Catalunya. Versió consultada el desembre de 2026, a través de ceo-mcp.
 
 Com que el CEO actualitza els fitxers acumulats, indiqueu quan els vau consultar. Podeu demanar a l'assistent que acompanyi cada xifra d'aquesta informació; ho té indicat a la descripció de les eines, però convé recordar-ho si genereu un informe.
+
+**Nota de font ja redactada.** Cada resultat d'anàlisi porta un camp `source_note` amb una línia per posar sota una taula o un gràfic:
+
+> Font: Centre d'Estudis d'Opinió (CEO), REO 1169 (Baròmetre d'Opinió Política. 2a onada 2026). Càlcul propi a partir de les microdades: ponderat amb PONDERA; n = 2.000; intervals de confiança del 95%. No són xifres oficials del CEO.
+
+En una tendència, la base és l'interval de bases de les onades (per exemple, `n = 1.800–2.000 per onada`). En un canvi de panel, és el nombre de persones de totes dues onades. La nota no diu quina pregunta és ni quins filtres o exclusions s'han aplicat: afegiu-ho al títol o al peu, a partir del bloc `method`.
+
+### Gràfics
+
+L'assistent pot fer gràfics a partir dels resultats de les eines: Claude Desktop i claude.ai els dibuixen directament, i a Claude Code, Positron o RStudio es poden fer amb R. Demaneu-ho amb la mateixa pregunta (*"Fes un gràfic de l'evolució del suport a la independència als BOP presencials des del 2020"*) o després d'una anàlisi (*"Fes-ne un gràfic"*).
+
+Les eines indiquen a l'assistent com fer-los:
+
+* **Les xifres es dibuixen tal com surten de les eines.** No s'han de tornar a calcular des del fitxer `.sav`: es perdrien la ponderació, el disseny mostral i l'exclusió dels codis de valor perdut.
+* **Les categories van en l'ordre de l'escala**, el mateix que donen les eines.
+* **S'hi mostren els intervals de confiança**, amb barres d'error o bandes.
+* **Les estimacions amb base petita es marquen o es treuen** (`low_base`, `suppressed`).
+* **Les onades se situen en un eix temporal** per la data d'inici del treball de camp (`fieldwork_start`), o per l'any i el mes. Les onades sense la pregunta (`waves_without_data`) no s'uneixen amb una línia.
+* **Sota el gràfic hi va la nota de font** (`source_note`), traduïda si la conversa és en una altra llengua.
+
+Si treballeu en R, feu el gràfic amb el resultat de la funció (vegeu l'[apartat 6.15](#615-fer-servir-les-funcions-des-dr)), no amb el fitxer de microdades.
 
 ---
 

@@ -53,6 +53,7 @@ svy_compare <- function(ds, variable, by, statistic = c("proportion", "mean"), c
   df <- survey::degf(design)
   crit <- stats::qt(1 - (1 - conf_level) / 2, df)
 
+  details <- if (gvar == "REO") wave_details(levels)
   group_rows <- lapply(seq_along(levels), function(i) {
     n <- sum(g == levels[i])
     se <- sqrt(vc[i, i])
@@ -62,6 +63,7 @@ svy_compare <- function(ds, variable, by, statistic = c("proportion", "mean"), c
     )
     c(
       list(code = levels[i], label = unname(glabels[format_code(levels[i])])),
+      details[[i]],
       apply_base_rule(est_i, n, c("estimate", "se", "ci_low", "ci_high")),
       list(n_unweighted = n, n_weighted = round(sum(p$data$.w[g == levels[i]]), 2))
     )
@@ -118,6 +120,7 @@ svy_compare <- function(ds, variable, by, statistic = c("proportion", "mean"), c
   }
   p$method$confidence_level <- conf_level
   out$vote_intention <- vote_notice(ds, var)
+  out$source_note <- source_note(p$method)
   out$method <- p$method
   out
 }

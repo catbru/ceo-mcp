@@ -1,7 +1,6 @@
 # The panel: the same people in several waves of the longitudinal file.
 
 codes <- function(x) as.numeric(unclass(x))
-panel_ds <- function(...) as_ceo_dataset(make_panel(...), "longitudinal", "Panel de prova", merged = TRUE)
 
 test_that("the panel identifier is detected only when people repeat across waves of a merged file", {
   expect_equal(ceomcp:::panel_id(panel_ds()), "ID_ANONIM")

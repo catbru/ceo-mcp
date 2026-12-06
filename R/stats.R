@@ -369,6 +369,50 @@ vote_notice <- function(ds, variables) {
   out
 }
 
+# ----------------------------------------------------------- tables and charts
+
+#' A line to print under a table or chart made from a result: the study, the
+#' weight, the base and the confidence level, and that the figures are not
+#' the CEO's. In Catalan, like the labels. `n` replaces the base of `method`
+#' (a range per wave, or the people in both waves of a panel).
+source_note <- function(method, n = NULL) {
+  study <- if (!is.null(method$reo)) paste("REO", method$reo) else paste("fitxer acumulat", method$dataset)
+  if (!is.null(method$study)) study <- paste0(study, " (", method$study, ")")
+  weight <- if (is.null(method$weight) || startsWith(method$weight, "none")) "sense ponderar" else paste("ponderat amb", method$weight)
+  n <- n %||% if (!is.null(method$base_unweighted)) paste("n =", thousands(method$base_unweighted))
+  ci <- if (!is.null(method$confidence_level)) {
+    sprintf("intervals de confian\u00e7a del %s%%", format(100 * method$confidence_level))
+  }
+  paste0(
+    "Font: Centre d'Estudis d'Opini\u00f3 (CEO), ", study, ". C\u00e0lcul propi a partir de les microdades: ",
+    paste(c(weight, n, ci), collapse = "; "), ". No s\u00f3n xifres oficials del CEO."
+  )
+}
+
+thousands <- function(x) formatC(x, format = "d", big.mark = ".", decimal.mark = ",")
+
+# The base of each wave of a trend, as a range.
+wave_bases <- function(n) {
+  range <- if (min(n) == max(n)) thousands(min(n)) else paste0(thousands(min(n)), "\u2013", thousands(max(n)))
+  paste("n =", range, "per onada")
+}
+
+#' Title and fieldwork dates of each wave (a REO number), from the copy of the
+#' register in memory or on disk, so that a chart can place waves on a time
+#' axis. Never downloads: without a copy, each wave gets an empty list.
+wave_details <- function(reos) {
+  index <- tryCatch(register_index(network = FALSE), error = function(e) NULL)
+  ids <- if (!is.null(index)) vapply(index$studies, `[[`, character(1), "reo") else character()
+  lapply(reos, function(reo) {
+    i <- match(format_code(reo), ids)
+    if (is.na(i)) {
+      return(list())
+    }
+    s <- index$studies[[i]]
+    compact(list(study = s$title, fieldwork_start = s$fieldwork_start, fieldwork_end = s$fieldwork_end))
+  })
+}
+
 numeric_var <- function(ds, name, role) {
   var <- analytic_var(ds, name, role)
   if (!is_numeric_var(ds, var)) {
@@ -426,6 +470,7 @@ svy_frequencies <- function(ds, variable, conf_level = 0.95, ...) {
   p$method$confidence_level <- conf_level
   out <- list(variable = list(name = var, label = variable_label(ds, var)), rows = rows)
   out$vote_intention <- vote_notice(ds, var)
+  out$source_note <- source_note(p$method)
   out$method <- p$method
   out
 }
@@ -497,6 +542,7 @@ svy_crosstab <- function(ds, row, column, percent = c("column", "row", "total"),
   }
   p$method$confidence_level <- conf_level
   out$vote_intention <- vote_notice(ds, c(rvar, cvar))
+  out$source_note <- source_note(p$method)
   out$method <- p$method
   out
 }
@@ -571,6 +617,7 @@ svy_mean <- function(ds, variable = NULL, by = NULL, conf_level = 0.95, drop_dk_
   }
   p$method$confidence_level <- conf_level
   if (!is.null(ds$index)) p$method$index <- ds$index
+  out$source_note <- source_note(p$method)
   out$method <- p$method
   out
 }
@@ -686,12 +733,18 @@ svy_trend <- function(ds, variable, wave = NULL, conf_level = 0.95, filters = NU
   # Every wave is its own sample: each is estimated with its own design.
   waves_all <- codes_of(ds_col(ds, wvar))
   user_filters <- parse_codes(filters)
+  # A filter on the wave variable picks the waves; the other filters apply within each wave.
+  on_wave <- vapply(names(user_filters), function(n) identical(resolve_var(ds, n, "Filter"), wvar), logical(1))
+  chosen <- if (any(on_wave)) unlist(user_filters[on_wave], use.names = FALSE)
+  user_filters <- user_filters[!on_wave]
   labels <- value_labels(ds, var)
   info_vars <- intersect(setdiff(WAVE_INFO, wvar), ds$variables)
   info <- ds_frame(ds, info_vars)
   results <- list()
   without <- c()
-  for (w in sort(unique(waves_all[!is.na(waves_all)]))) {
+  waves_in_file <- sort(unique(waves_all[!is.na(waves_all)]))
+  if (!is.null(chosen)) waves_in_file <- waves_in_file[waves_in_file %in% chosen]
+  for (w in waves_in_file) {
     wave_filter <- c(user_filters, stats::setNames(list(w), wvar))
     res <- tryCatch(
       svy_frequencies(ds, var, conf_level = conf_level, filters = wave_filter, population = waves_all %in% w, ...),
@@ -707,7 +760,9 @@ svy_trend <- function(ds, variable, wave = NULL, conf_level = 0.95, filters = NU
     stop("No cases remain after filters and exclusions in any wave.", call. = FALSE)
   }
   codes <- sorted_codes(unlist(lapply(results, function(r) vapply(r$res$rows, `[[`, numeric(1), "code"))), labels)
-  waves <- lapply(results, function(r) {
+  details <- if (wvar == "REO") wave_details(vapply(results, `[[`, numeric(1), "wave"))
+  waves <- lapply(seq_along(results), function(k) {
+    r <- results[[k]]
     rows <- stats::setNames(r$res$rows, vapply(r$res$rows, function(x) format_code(x$code), character(1)))
     pick <- function(field) unname(vapply(format_code(codes), function(c) rows[[c]][[field]] %||% 0, numeric(1)))
     in_wave <- waves_all %in% r$wave
@@ -724,14 +779,17 @@ svy_trend <- function(ds, variable, wave = NULL, conf_level = 0.95, filters = NU
       list(percent = pick("percent"), ci_low = pick("ci_low"), ci_high = pick("ci_high"), low_base = first$low_base)
     }
     c(
-      list(wave = r$wave), Filter(Negate(is.null), meta),
+      list(wave = r$wave), details[[k]], Filter(Negate(is.null), meta),
       list(n_unweighted = r$res$method$base_unweighted, n_weighted = r$res$method$base_weighted),
       estimates,
       list(design = r$res$method$design)
     )
   })
   method <- results[[length(results)]]$res$method
+  user_applied <- Filter(function(f) f$variable != wvar, method$filters)
   method[c("base_unweighted", "base_weighted", "filters", "rows_after_filters", "excluded", "design", "design_note")] <- NULL
+  if (length(user_applied)) method$filters <- user_applied
+  if (!is.null(chosen)) method$waves_selected <- chosen
   method$per_wave <- "Each wave is estimated separately with its own design; bases and design are given per wave."
   if (!is.null(panel_id(ds))) {
     method$panel_note <- paste0(
@@ -751,6 +809,7 @@ svy_trend <- function(ds, variable, wave = NULL, conf_level = 0.95, filters = NU
     out$waves_without_data_note <- "The question was not asked, or all answers were excluded, in these waves."
   }
   out$vote_intention <- vote_notice(ds, var)
+  out$source_note <- source_note(method, wave_bases(vapply(waves, `[[`, numeric(1), "n_unweighted")))
   out$method <- method
   out
 }

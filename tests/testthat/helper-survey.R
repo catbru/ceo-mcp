@@ -20,3 +20,6 @@ make_survey_data <- function(n = 400) {
 }
 
 survey_ds <- function(data = make_survey_data()) as_ceo_dataset(data, "9999", "Prova")
+
+# The longitudinal panel as a merged dataset (see make_panel()).
+panel_ds <- function(...) as_ceo_dataset(make_panel(...), "longitudinal", "Panel de prova", merged = TRUE)

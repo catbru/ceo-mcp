@@ -158,5 +158,6 @@ svy_panel_change <- function(ds, variable, wave_from, wave_to, statistic = c("au
       confidence_level = conf_level
     )
   )
+  out$source_note <- source_note(out$method, paste("n =", thousands(n), "persones a totes dues onades"))
   out
 }

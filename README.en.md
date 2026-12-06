@@ -221,7 +221,7 @@ Files of single studies are cached permanently, since published documents do not
 
 ## Methodological notes
 
-Every analytical result includes a `method` block with the REO number or merged dataset, the file used, the weight, the filters, every exclusion with its count, the unweighted and weighted bases, and the design. Figures reported from the server should carry this information.
+Every analytical result includes a `method` block with the REO number or merged dataset, the file used, the weight, the filters, every exclusion with its count, the unweighted and weighted bases, and the design. Figures reported from the server should carry this information. It also includes a ready-made source line (`source_note`, in Catalan) to print under a table or chart. The tools ask the assistant to chart the estimates and intervals they return rather than recompute them from the microdata; trends give the fieldwork dates of each wave.
 
 * Weights. With `weight="auto"` the server looks for a weight variable by name (`PONDERA`, `WEIGHT`, ...) and then by label. Ambiguous names (`PES`, `PESO`, `FACTOR`) count only when the label speaks of weighting. The `method` block says how the weight was chosen and lists alternatives. If none is found, estimates are unweighted and the `method` block says so. A detected weight may be constant: in the 2026 Baròmetres, `PONDERA` is 1 for every case.
 * Missing values. Values declared missing in the SPSS file are excluded by default. Categories labelled as "no ho sap", "no contesta", "NS/NC" and similar are kept in frequencies and crosstabs, as in the CEO's published tables, unless `drop_dk_na=true`. They are dropped by default for means. Further codes can be excluded with `exclude_codes`.

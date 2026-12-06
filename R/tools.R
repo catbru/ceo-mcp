@@ -14,7 +14,13 @@ WORKFLOW <- paste(
   "(ceo_trend, ceo_compare with by=\"REO\"); names and codes can differ between single-study files.",
   "Variables ending in _R are recoded versions (grouped categories) of the variable without the suffix;",
   "check which one the published tables use. Missing-value codes labelled \"Valor perdut per ...\"",
-  "(1111-9999) are recognised and excluded automatically."
+  "(1111-9999) are recognised and excluded automatically.",
+  "Charts and tables: use the estimates and intervals the tools return; never recompute them from the",
+  "microdata, which would lose the weights, the design and the missing-value exclusions. Keep the",
+  "category order given; show the confidence intervals (error bars or bands); mark or leave out",
+  "estimates with low_base or suppressed; place waves on a time axis by fieldwork_start (or the",
+  "wave's year and month) when given; do not join waves listed in waves_without_data. Print the",
+  "result's source_note under the chart or table, translated if the user writes in another language."
 )
 
 READ_ONLY <- list(read_only_hint = TRUE, idempotent_hint = TRUE, open_world_hint = TRUE)

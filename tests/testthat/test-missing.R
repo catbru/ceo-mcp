@@ -3,7 +3,6 @@
 # answers on the scale.
 
 codes <- function(x) as.numeric(unclass(x))
-panel_ds <- function(...) as_ceo_dataset(make_panel(...), "longitudinal", "Panel de prova", merged = TRUE)
 
 test_that("missing-value labels are classified by their text", {
   type <- ceomcp:::missing_code_type(names(LOST))
