@@ -131,6 +131,7 @@ local_fake_network <- function(env = parent.frame()) {
 
   .register$index <- NULL
   .register$merged <- NULL
+  .register$questions <- NULL
 
   local_mocked_bindings(
     http_get_json = function(url, query = list()) {

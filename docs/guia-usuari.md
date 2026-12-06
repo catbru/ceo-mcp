@@ -2,7 +2,7 @@
 
 Aquesta guia explica com instal·lar i fer servir `ceo-mcp`, un servidor MCP escrit en R que permet a un assistent d'IA consultar el Registre d'Estudis d'Opinió (REO) del Centre d'Estudis d'Opinió (CEO) i analitzar-ne els microdades. Funciona amb qualsevol assistent compatible amb el protocol MCP: Claude (Claude Code i Claude Desktop), OpenAI Codex, Gemini CLI, Cursor, GitHub Copilot a VS Code i altres.
 
-Està pensada per a investigadors, estudiants i periodistes que treballen amb enquestes del CEO. Un cop instal·lat, no cal saber programar: les preguntes es fan en llenguatge natural i l'assistent tria les eines. La guia mostra igualment les crides que fa l'assistent per sota, perquè és la manera de saber exactament què s'ha calculat. Si treballeu amb R, també podeu cridar les mateixes funcions directament (vegeu l'[apartat 6.14](#614-fer-servir-les-funcions-des-dr)).
+Està pensada per a investigadors, estudiants i periodistes que treballen amb enquestes del CEO. Un cop instal·lat, no cal saber programar: les preguntes es fan en llenguatge natural i l'assistent tria les eines. La guia mostra igualment les crides que fa l'assistent per sota, perquè és la manera de saber exactament què s'ha calculat. Si treballeu amb R, també podeu cridar les mateixes funcions directament (vegeu l'[apartat 6.15](#615-fer-servir-les-funcions-des-dr)).
 
 Tots els exemples són reals. Es van obtenir el desembre de 2026 amb els Baròmetres d'Opinió Política (BOP) de 2025 i 2026, l'enquesta longitudinal (panel) i l'Enquesta sobre postveritat i teories conspiratives 2025 (REO 1143). Aquesta guia correspon a la versió 0.3.0. Si repetiu les consultes més endavant, els resultats de les cerques poden canviar perquè el registre s'actualitza; els resultats d'un estudi concret no canvien.
 
@@ -31,7 +31,7 @@ El REO recull tots els estudis d'opinió de la Generalitat de Catalunya: els del
 * **Documents**: fitxa tècnica, qüestionaris, informes de resultats i taules estadístiques, en PDF i, a vegades, en Excel o CSV.
 * **Microdades** anonimitzades, quan n'hi ha: normalment un fitxer SPSS (`.sav`), sovint també un CSV.
 
-A més, el CEO publica [microdades acumulades](https://web.gencat.cat/ca/generalitat/dades-indicadors/centre-estudis-opinio/microdades): fitxers que reuneixen totes les onades d'una sèrie, com ara tots els Baròmetres presencials des del 2014. No són al registre, però el servidor també hi pot treballar (vegeu l'[apartat 6.4](#64-ceo_list_merged_datasets-les-microdades-acumulades)).
+A més, el CEO publica [microdades acumulades](https://web.gencat.cat/ca/generalitat/dades-indicadors/centre-estudis-opinio/microdades): fitxers que reuneixen totes les onades d'una sèrie, com ara tots els Baròmetres presencials des del 2014. No són al registre, però el servidor també hi pot treballar (vegeu l'[apartat 6.5](#65-ceo_list_merged_datasets-les-microdades-acumulades)).
 
 El servidor permet a l'assistent:
 
@@ -208,7 +208,7 @@ La primera vegada que s'obre un estudi, el servidor en descarrega els fitxers i 
 
 ### El flux recomanat
 
-1. **Trobar l'estudi** amb `ceo_search_studies`, o anar directament a `ceo_get_study` si ja sabeu el número REO. Per a sèries d'onades, `ceo_list_merged_datasets`.
+1. **Trobar l'estudi** amb `ceo_search_studies`, o anar directament a `ceo_get_study` si ja sabeu el número REO. Per a sèries d'onades, `ceo_list_merged_datasets`. Per trobar una pregunta sense saber en quin estudi és, `ceo_search_questions`.
 2. **Llegir el qüestionari** amb `ceo_read_document`, per conèixer la redacció exacta de la pregunta.
 3. **Localitzar la variable** amb `ceo_list_variables` i veure'n els codis amb `ceo_describe_variables`.
 4. **Analitzar** amb `ceo_frequencies`, `ceo_crosstab`, `ceo_summarize` o `ceo_trend`.
@@ -268,7 +268,7 @@ Les paraules escrites puntuen més que els sinònims, i els resultats s'ordenen 
 
 **Consultes alternatives.** La cerca compara paraules, no significats: `racisme` no troba l'"Enquesta sobre les discriminacions a Catalunya", i `independència` no troba els Baròmetres d'Opinió Política, que en pregunten però no ho diuen a la seva descripció. Per això l'assistent pot enviar, a més de la consulta, fins a sis reformulacions (`alternative_queries`): sinònims, termes més amplis o més concrets, conceptes relacionats i les sèries d'estudis que solen tractar el tema. Cada consulta es busca per separat i els resultats es combinen: puja l'estudi que troben diverses consultes, i una consulta que troba pocs estudis pesa més que una que en troba molts. Les alternatives es busquen sense els sinònims del servidor, perquè ja són l'expansió que fa l'assistent. Cada resultat porta `found_by`, amb les consultes que l'han trobat.
 
-**Important:** la cerca arriba fins a l'estudi, no fins a cada pregunta. Que una cerca no trobi res no vol dir que el tema no s'hagi preguntat mai: els Baròmetres, els òmnibus i el panel inclouen preguntes de molts temes que no surten a la seva descripció. En aquest cas, busqueu la pregunta dins dels fitxers acumulats amb `ceo_list_variables` (vegeu l'[apartat 6.5](#65-ceo_list_variables-buscar-variables)).
+**Important:** la cerca arriba fins a l'estudi, no fins a cada pregunta. Que una cerca no trobi res no vol dir que el tema no s'hagi preguntat mai: els Baròmetres, els òmnibus i el panel inclouen preguntes de molts temes que no surten a la seva descripció. En aquest cas, busqueu la pregunta a les etiquetes dels estudis individuals amb `ceo_search_questions` (vegeu l'[apartat 6.2](#62-ceo_search_questions-cercar-preguntes-entre-estudis)) o dins dels fitxers acumulats amb `ceo_list_variables` (vegeu l'[apartat 6.6](#66-ceo_list_variables-buscar-variables)).
 
 | Paràmetre | Què fa |
 |---|---|
@@ -358,7 +358,63 @@ La mateixa consulta en castellà, `{"query": "vivienda", "has_microdata": true, 
 
 Si la còpia local no es pot descarregar ni llegir, el servidor fa la cerca literal del portal de dades obertes, que sí que distingeix accents i formes de les paraules, i ho indica a `search.mode`.
 
-### 6.2 `ceo_get_study`: fitxa completa d'un estudi
+### 6.2 `ceo_search_questions`: cercar preguntes entre estudis
+
+Busca preguntes pel nom i l'etiqueta de les variables, a tots els estudis indexats alhora, sense saber abans en quin estudi són. La cerca és la mateixa que la de `ceo_search_studies`: no distingeix accents, reconeix les formes de les paraules, afegeix sinònims i accepta consultes alternatives.
+
+**Cal preparar el catàleg abans.** La cerca es fa sobre un catàleg local de les etiquetes dels fitxers SPSS. Es construeix una vegada, des d'un terminal, amb la mateixa memòria cau que fa servir el servidor (vegeu l'[apartat 11](#11-configuració-avançada)):
+
+```bash
+Rscript -e "ceomcp::update_questions()"
+```
+
+Aquesta ordre descarrega els fitxers `.sav` o `.zsav` de tots els estudis individuals que en publiquen (uns 270) i n'indexa les etiquetes. La primera vegada pot trigar uns quinze minuts i ocupar prop d'1 GB a la memòria cau; després, només descarrega els fitxers nous o canviats. Per provar-ho amb pocs estudis, passeu-ne els números: `ceomcp::update_questions(c("1169", "1145"))`. Si no hi ha catàleg, l'eina ho diu i indica aquesta ordre.
+
+**Què hi ha i què no hi ha al catàleg:**
+
+* Les **etiquetes de variable** dels fitxers SPSS, que sovint porten el número i el text de la pregunta. No són la redacció literal del qüestionari: per citar una pregunta, llegiu el qüestionari amb `ceo_read_document`.
+* Només **estudis individuals** amb fitxer SPSS. No hi ha els fitxers acumulats (per a aquests, `ceo_list_variables` amb `["all_merged"]`), ni els estudis sense microdades.
+* Algunes etiquetes estan **tallades**. En les bateries de preguntes, l'etiqueta sovint només conserva el principi de l'enunciat comú, i les paraules de l'ítem no hi són.
+
+| Paràmetre | Què fa |
+|---|---|
+| `query` | Paraules a buscar a les etiquetes i als noms de les variables (`"valoració del govern"`, `"lloguer"`). |
+| `alternative_queries` | Fins a sis reformulacions, com a `ceo_search_studies`. |
+| `reos` | Limita la cerca a aquests estudis. Sense `query`, llista totes les etiquetes indexades dels estudis indicats. |
+| `limit`, `offset` | Nombre de resultats (fins a 100) i paginació. |
+
+**Exemple.** *"Quines preguntes sobre el lloguer ha fet el CEO?"*
+
+```json
+{"query": "lloguer", "alternative_queries": ["habitatge"], "limit": 3}
+```
+
+```json
+{
+  "source": "SPSS variable labels (not verbatim questionnaire wording)",
+  "indexed_studies_in_scope": 5,
+  "matched_studies": 5,
+  "matched_labels": 106,
+  "results": [
+    {"reo": "1125",
+     "title": "Enquesta sobre actituds i preferències envers l'habitatge a Catalunya. 2025",
+     "variable": "PERCENTATGE_INGRESSOS_HABITATGE",
+     "label": "11. Quin percentatge dels ingressos mensuals totals de la seva llar (...) dedica al pagament de l’habitatge (lloguer o hipoteca)?",
+     "file": ".../REO1125_microdades_anonimitzades.sav", "file_index": 1,
+     "found_by": ["lloguer", "habitatge"]},
+    ...
+  ],
+  "next_offset": 3
+}
+```
+
+Amb un catàleg de prova de cinc estudis, la cerca troba 106 etiquetes en tots cinc. Cada resultat porta el número REO, la variable i el fitxer (`file_index`), que són els paràmetres que necessiten les eines d'anàlisi. Els recomptes només diuen quantes etiquetes del catàleg coincideixen, no quantes vegades el CEO ha fet la pregunta.
+
+**Sense resultats.** Si no troba res, el resultat porta una nota (`note`) que recorda què cobreix el catàleg i proposa alternatives: altres paraules, la cerca d'estudis i dels seus qüestionaris, o la cerca als fitxers acumulats. Per exemple, `"teories conspiratives"` no troba res a l'enquesta de postveritat (REO 1143), perquè les etiquetes d'aquests ítems estan tallades.
+
+**Rendiment.** La primera cerca de cada sessió llegeix el catàleg i construeix l'índex: amb el catàleg sencer, uns set segons. Les cerques següents fan servir l'índex en memòria i triguen menys d'un segon. L'índex es torna a construir sol si el catàleg canvia.
+
+### 6.3 `ceo_get_study`: fitxa completa d'un estudi
 
 Retorna tota la informació del registre per a un o més estudis (fins a 20): treball de camp, univers, mostra, error mostral, cost, objectius, els enllaços a tots els documents i fitxers de microdades i, si n'hi ha, els fitxers acumulats que també contenen l'estudi.
 
@@ -405,7 +461,7 @@ Retorna tota la informació del registre per a un o més estudis (fins a 20): tr
 
 Els noms de la llista `documents` (`fitxa_tecnica`, `questionari_1`, etc.) són els que s'han de fer servir a `ceo_read_document`. En aquest cas, `questionari_1` és el qüestionari en català i `questionari_2` en castellà.
 
-### 6.3 `ceo_read_document`: llegir un document
+### 6.4 `ceo_read_document`: llegir un document
 
 | Paràmetre | Què fa |
 |---|---|
@@ -446,7 +502,7 @@ El resultat inclou el text (`"text"`), les pàgines retornades (`"pages_returned
 
 **Taules en Excel o CSV.** Cada full es converteix en pàgines de fins a 60 files, amb les cel·les separades per ` | `. Es llegeixen i es cerquen igual que un PDF.
 
-### 6.4 `ceo_list_merged_datasets`: les microdades acumulades
+### 6.5 `ceo_list_merged_datasets`: les microdades acumulades
 
 Llista els fitxers acumulats del CEO, amb l'identificador que cal fer servir a les altres eines. La informació es llegeix del catàleg de dades obertes del CEO ([gp4k-sxxn](https://analisi.transparenciacatalunya.cat/d/gp4k-sxxn)): les onades (números REO), les dates, el mode d'administració, l'univers i si la sèrie és activa. Si el catàleg no respon, el servidor fa servir una llista pròpia.
 
@@ -470,7 +526,7 @@ Coses a saber:
 * **Actualitzacions.** El CEO afegeix les onades noves a aquests fitxers. El servidor comprova un cop al dia si n'hi ha una versió nova i, si n'hi ha, la torna a descarregar.
 * **Documentació.** No tenen qüestionari propi: cal llegir el de cada onada, amb `ceo_read_document` i el número REO de l'onada. Les guies d'ús dels fitxers acumulats de Valoració del Govern i de l'enquesta longitudinal que enllaça la web del CEO no estaven disponibles quan es va escriure aquesta guia.
 
-### 6.5 `ceo_list_variables`: buscar variables
+### 6.6 `ceo_list_variables`: buscar variables
 
 Llista o cerca les variables dels microdades d'un o més estudis o fitxers acumulats (fins a 10). La primera crida sobre un estudi en descarrega el fitxer.
 
@@ -528,7 +584,7 @@ Una cerca amb `"ideologia"` no hauria trobat res, perquè cap etiqueta conté aq
 
 El nom de la variable es manté, però el número de pregunta canvia a cada onada.
 
-### 6.6 `ceo_describe_variables`: codis i etiquetes
+### 6.7 `ceo_describe_variables`: codis i etiquetes
 
 Mostra, per a cada variable, l'etiqueta, el tipus, les etiquetes dels valors i els valors perduts declarats. Les categories marcades amb `"dk_na": true` són de tipus "no ho sap" o "no contesta". Els codis amb l'etiqueta "Valor perdut per..." porten `missing_type`: `structural` (s'exclouen sempre dels càlculs) o `nonresponse` (es tracten com "no contesta"); vegeu l'[apartat 8.2](#82-no-ho-sap-no-contesta-i-valors-perduts). Per a variables numèriques sense etiquetes, mostra el rang i el nombre de valors diferents. Si un nom no existeix, el resultat el posa a `not_found` i suggereix noms semblants a `similar_names`.
 
@@ -565,7 +621,7 @@ Dues coses importants d'aquest resultat:
 * A `IDEOL_0_10` només tenen etiqueta els extrems de l'escala (0 i 10) i els codis 98 i 99. Els valors de l'1 al 9 també existeixen, però no tenen etiqueta. Si calculeu una mitjana, cal treure el 98 i el 99, o la mitjana quedarà disparada cap amunt. `ceo_summarize` ho fa per defecte, i es nega a calcular la mitjana si en queda algun.
 * `PONDERA` val 1 per a tots els casos en aquest estudi. Per tant, els resultats ponderats i sense ponderar coincideixen. Vegeu l'[apartat 8.1](#81-ponderació).
 
-### 6.7 `ceo_frequencies`: percentatges
+### 6.8 `ceo_frequencies`: percentatges
 
 Calcula la distribució ponderada d'una variable, amb l'error típic, l'interval de confiança, l'efecte de disseny i la n efectiva de cada percentatge.
 
@@ -662,7 +718,7 @@ Les respostes s'assemblen dins de cada secció censal, cosa que per si sola dobl
 
 **Intenció de vot.** Si la variable és d'intenció directa de vot, el resultat porta un bloc `vote_intention` que avisa que no és l'estimació del CEO i indica on trobar-la (vegeu l'[apartat 8.7](#87-intenció-directa-de-vot-i-estimació-del-ceo)).
 
-### 6.8 `ceo_crosstab`: taula creuada
+### 6.9 `ceo_crosstab`: taula creuada
 
 Creua dues variables i retorna, per a cada cel·la, el percentatge ponderat, l'error típic, l'interval de confiança i els recomptes; les bases de cada columna; i la prova de Rao-Scott amb la V de Cramér.
 
@@ -726,9 +782,9 @@ El bloc `method` recull el filtre i les exclusions:
 
 És a dir: dels 2.000 casos, 423 tenen entre 18 i 34 anys; d'aquests, se n'exclouen 36 que no saben o no contesten, i la taula es fa amb els 387 restants. No hi ha diferència entre homes i dones (p = 0,89). Amb bases d'uns 200 casos, els intervals fan uns ±7 punts.
 
-**Bases i n efectiva per columna.** Per província (`"column": "PROVINCIA"`, sense NS/NC), les bases són 1.419 (Barcelona), 159 (Girona), 109 (Lleida) i 183 (Tarragona). El "Sí" a Lleida és del 67,9 %, però amb una n efectiva de només 69 l'interval va del 52,1 al 80,4 %. Cada cel·la porta la seva `n_effective`, i les columnes amb menys de 50 casos es marquen amb `low_base`. Per comparar dues columnes, feu servir `ceo_compare` (apartat 6.11) en lloc de mirar si els intervals se solapen.
+**Bases i n efectiva per columna.** Per província (`"column": "PROVINCIA"`, sense NS/NC), les bases són 1.419 (Barcelona), 159 (Girona), 109 (Lleida) i 183 (Tarragona). El "Sí" a Lleida és del 67,9 %, però amb una n efectiva de només 69 l'interval va del 52,1 al 80,4 %. Cada cel·la porta la seva `n_effective`, i les columnes amb menys de 50 casos es marquen amb `low_base`. Per comparar dues columnes, feu servir `ceo_compare` (apartat 6.12) en lloc de mirar si els intervals se solapen.
 
-### 6.9 `ceo_summarize`: mitjanes
+### 6.10 `ceo_summarize`: mitjanes
 
 Calcula la mitjana ponderada d'una variable numèrica (per exemple, una escala de 0 a 10), amb l'error típic, l'interval de confiança, l'efecte de disseny i la n efectiva, en total o per grups. Si s'indiquen grups, fa una prova de Wald de si totes les mitjanes són iguals. També pot calcular la mitjana d'un índex fet amb diversos ítems.
 
@@ -801,11 +857,11 @@ Són 10 grups. Cada un porta `codes` (els codis de cada variable) i una etiqueta
 
 Cada ítem va de l'1 ("completament falsa") al 7 ("completament certa"), i el 4 és "no ho sé / no puc decidir". Per a cada persona, el servidor treu dels ítems els seus codis perduts i de "no ho sé", i fa la mitjana dels que queden; amb `index_min_valid: 2`, qui té menys de dos ítems vàlids queda fora. Resultat: mitjana 3,63 (IC 95 %: 3,56 – 3,71; n = 3.607), sense diferències per sexe (homes 3,63, dones 3,63; p = 0,93). El bloc `method.index` documenta els ítems, l'escala de cadascun, quantes respostes vàlides té i si s'ha invertit.
 
-### 6.10 `ceo_trend`: una pregunta onada a onada
+### 6.11 `ceo_trend`: una pregunta onada a onada
 
 Calcula la distribució d'una variable a cada onada d'un fitxer acumulat. Per a cada onada dona el número REO, el número de baròmetre, l'any i el mes, la base, el disseny i el percentatge i l'interval de confiança de cada categoria. Cada onada s'estima amb el seu propi disseny. Les onades del fitxer en què no es va fer la pregunta apareixen a part, a `waves_without_data`; això inclou les onades on tothom té el codi "Valor perdut per no realització de la pregunta".
 
-Per saber si un canvi entre onades és significatiu, no mireu si els intervals se solapen: feu servir `ceo_compare` amb `"by": "REO"` (apartat 6.11). A l'enquesta longitudinal, les onades comparteixen persones; el resultat ho recorda amb `method.panel_note`, i `ceo_panel_change` (apartat 6.12) compara les mateixes persones.
+Per saber si un canvi entre onades és significatiu, no mireu si els intervals se solapen: feu servir `ceo_compare` amb `"by": "REO"` (apartat 6.12). A l'enquesta longitudinal, les onades comparteixen persones; el resultat ho recorda amb `method.panel_note`, i `ceo_panel_change` (apartat 6.13) compara les mateixes persones.
 
 Accepta els mateixos paràmetres que `ceo_frequencies`, i `wave` si les onades s'identifiquen amb una variable diferent de `REO`.
 
@@ -861,7 +917,7 @@ Les dues primeres onades presencials (2014, REO 746 i 758) no tenen aquesta preg
 
 La sèrie completa triga uns 15 segons, perquè estima 32 onades per separat.
 
-### 6.11 `ceo_compare`: diferències entre grups o entre onades
+### 6.12 `ceo_compare`: diferències entre grups o entre onades
 
 Compara un percentatge o una mitjana entre els grups d'una variable, o entre les onades d'un fitxer acumulat, i fa una prova de la diferència. Per a cada grup dona l'estimació amb l'interval, i per a cada grup respecte del de referència, la diferència, l'error típic, l'interval i el valor p. Tot es calcula amb un sol disseny, de manera que es té en compte la covariància entre grups quan n'hi ha (per exemple, entre onades del panel).
 
@@ -908,7 +964,7 @@ Les dones diuen "Sí" 2,7 punts menys que els homes, però la diferència no és
 
 Com que moltes persones responen a més d'una onada, la persona és el conglomerat (`method.design`), i `method.comparison` ho explica. Si les onades s'haguessin tractat com a mostres independents, l'error típic de la diferència entre 1093 i 1151 seria d'uns 0,064 en lloc de 0,055.
 
-### 6.12 `ceo_panel_change`: les mateixes persones entre dues onades
+### 6.13 `ceo_panel_change`: les mateixes persones entre dues onades
 
 L'enquesta longitudinal és un panel: `ID_ANONIM` identifica la mateixa persona a les diferents onades (11.069 persones en 20.396 entrevistes, en tres onades). `ceo_panel_change` compara les respostes de les persones que van contestar a les dues onades indicades.
 
@@ -944,11 +1000,11 @@ Les 3.730 persones amb resposta vàlida a les dues onades baixen de mitjana 0,13
 
 **Pes.** Si el fitxer té un pes de panel, es fa servir. L'enquesta longitudinal no en té, i el servidor fa servir el pes de l'onada final i ho diu a `method.weight_note`: aquest pes no corregeix el desgast del panel, de manera que les xifres descriuen les persones que hi continuen, no tota la població.
 
-### 6.13 `ceo_loaded_datasets`: fitxers carregats
+### 6.14 `ceo_loaded_datasets`: fitxers carregats
 
 Mostra els fitxers de microdades que hi ha a la memòria en aquest moment, quantes columnes se n'han llegit i la carpeta de la memòria cau. Per defecte el servidor en manté 4 alhora; quan se n'obre un cinquè, descarta el que fa més temps que no s'ha fet servir (es torna a carregar des del disc sense descarregar-lo).
 
-### 6.14 Fer servir les funcions des d'R
+### 6.15 Fer servir les funcions des d'R
 
 Les funcions del paquet també es poden cridar des d'R, sense cap assistent:
 
@@ -982,7 +1038,7 @@ Les columnes llegides es guarden a `ds$loaded`, amb les etiquetes de variables i
 
 Hi ha dues maneres de fer-ho:
 
-* **Amb el fitxer acumulat** (recomanat): una sola crida a `ceo_trend` amb `"reo": "bop_presencial"` dona totes les onades (vegeu l'[apartat 6.10](#610-ceo_trend-una-pregunta-onada-a-onada)).
+* **Amb el fitxer acumulat** (recomanat): una sola crida a `ceo_trend` amb `"reo": "bop_presencial"` dona totes les onades (vegeu l'[apartat 6.11](#611-ceo_trend-una-pregunta-onada-a-onada)).
 * **Amb els fitxers de cada estudi**: `ceo_list_variables` amb `{"reos": ["1145", "1167", "1169"], "search": "estat independent"}` per comprovar que la variable existeix a tots tres, i després `ceo_frequencies` a cada estudi.
 
 Les dues vies donen exactament els mateixos percentatges. Les tres darreres onades:
@@ -1229,7 +1285,7 @@ Totes les opcions són variables d'entorn opcionals.
 
 | Variable | Per defecte | Funció |
 |---|---|---|
-| `CEO_MCP_CACHE_DIR` | `~/.cache/ceo-mcp` | Carpeta on es guarden els fitxers descarregats i el text extret dels PDF. |
+| `CEO_MCP_CACHE_DIR` | `~/.cache/ceo-mcp` | Carpeta on es guarden els fitxers descarregats, el text extret dels PDF i el catàleg de preguntes (`questions/`). `update_questions()` ha de fer servir la mateixa carpeta que el servidor. |
 | `CEO_MCP_MAX_DATASETS` | `4` | Nombre de fitxers de microdades que es mantenen a la memòria. |
 | `CEO_MCP_MAX_DOWNLOAD_MB` | `500` | Mida màxima d'una descàrrega. |
 | `CEO_MCP_REGISTRY_TTL` | `3600` | Segons que es guarden les consultes al registre, la còpia local del registre (`register.json`, a la memòria cau) i el catàleg de fitxers acumulats. |
@@ -1274,7 +1330,7 @@ Si voleu comparar molts estudis alhora a partir dels seus fitxers individuals, a
 Funciona amb qualsevol assistent que admeti servidors MCP locals: Claude Code, Claude Desktop, Codex (CLI i extensió per a l'editor), Gemini CLI, Cursor, GitHub Copilot a VS Code i altres. Les instruccions de cadascun són a l'[apartat 3](#3-connectar-lassistent).
 
 **Cal saber R?**
-Cal tenir R instal·lat, però no cal saber-ne: l'assistent fa les crides. Si en sabeu, podeu fer servir les mateixes funcions als vostres scripts (vegeu l'[apartat 6.14](#614-fer-servir-les-funcions-des-dr)).
+Cal tenir R instal·lat, però no cal saber-ne: l'assistent fa les crides. Si en sabeu, podeu fer servir les mateixes funcions als vostres scripts (vegeu l'[apartat 6.15](#615-fer-servir-les-funcions-des-dr)).
 
 **Les xifres coincideixen amb les que publica el CEO?**
 Haurien de coincidir quan es fan les mateixes opcions: mateix pes, NS/NC inclosos i mateixa base. Per defecte, els percentatges mantenen els NS/NC, com les taules del CEO. Si trobeu diferències, compareu el bloc `method` amb la nota metodològica de les taules publicades. Una excepció important: l'estimació de vot del CEO no coincidirà mai amb la intenció directa de vot dels microdades (vegeu l'[apartat 8.7](#87-intenció-directa-de-vot-i-estimació-del-ceo)).
