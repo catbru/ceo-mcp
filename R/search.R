@@ -95,21 +95,28 @@ register_index <- function() {
 
 build_index <- function(rows) {
   studies <- lapply(rows, study_from_record)
+  build_text_index(studies, SEARCH_FIELD_WEIGHTS)
+}
+
+build_text_index <- function(studies, field_weights) {
   tokens <- list()
   study <- list()
   field_id <- list()
-  for (field in names(SEARCH_FIELD_WEIGHTS)) {
+  for (field in names(field_weights)) {
     texts <- vapply(studies, function(s) s[[field]] %||% "", character(1))
     words <- strsplit(gsub("[^a-z0-9]+", " ", normalise_text_keep_length(texts), perl = TRUE), " ", fixed = TRUE)
     field_tokens <- lapply(words, function(w) unique(w[nzchar(w) & !w %in% STOPWORDS]))
     tokens[[field]] <- unlist(field_tokens, use.names = FALSE)
     study[[field]] <- rep(seq_along(studies), lengths(field_tokens))
-    field_id[[field]] <- rep(match(field, names(SEARCH_FIELD_WEIGHTS)), length(tokens[[field]]))
+    field_id[[field]] <- rep(match(field, names(field_weights)), length(tokens[[field]]))
   }
   tokens <- unlist(tokens, use.names = FALSE)
   study <- unlist(study, use.names = FALSE)
   field_id <- unlist(field_id, use.names = FALSE)
-  weight <- unname(SEARCH_FIELD_WEIGHTS[field_id])
+  weight <- unname(field_weights[field_id])
+  if (!length(tokens)) {
+    return(list(studies = studies, postings = data.frame(), vocab = character(), built = Sys.time()))
+  }
   # Each distinct word is stemmed once.
   words <- unique(tokens)
   stem <- vapply(words, stem_word, character(1), USE.NAMES = FALSE)[match(tokens, words)]

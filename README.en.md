@@ -23,6 +23,7 @@ All tools are read-only.
 | Tool | Purpose |
 |---|---|
 | `ceo_search_studies` | Search the register by text, collection (Baròmetres, Òmnibus, ...), thematic descriptor, fieldwork years, methodology, promoter, and availability of microdata. Searches a local copy of the register ignoring accents and word forms, with Catalan, Spanish and English synonyms. The assistant can add reformulations of the query (`alternative_queries`), which are searched and fused with it. Explains empty results. |
+| `ceo_search_questions` | Search SPSS variable names and labels across a local catalogue of studies. Returns the REO, variable and source file. Labels can differ from the wording in the questionnaire. |
 | `ceo_get_study` | Full record for one or more REO numbers: fieldwork, universe, sample, sampling error, links to all documents and microdata files, and the merged files that also hold the study. |
 | `ceo_read_document` | Text of a questionnaire, technical sheet, report (PDF) or statistical tables (.xls, .xlsx, .csv), page by page, or snippets around a search term. |
 | `ceo_list_merged_datasets` | The merged microdata files, from the CEO's open-data catalogue (`gp4k-sxxn`): waves, dates, mode of administration, universe and status. |
@@ -51,6 +52,16 @@ The analysis tools share these arguments:
 | `cluster`, `strata` | `"auto"` (default), `"none"`, or a variable name. See Methodological notes. |
 | `conf_level` | Confidence level (default 0.95). |
 | `file_index` | Which microdata file to use when a study has several. |
+
+### Question catalogue
+
+Before calling `ceo_search_questions`, build the catalogue using the same cache directory as the server:
+
+```bash
+Rscript -e 'ceomcp::update_questions()'
+```
+
+The first run downloads directly linked SPSS files. Pass individual REOs to limit it to a few studies, for example `update_questions(c("1169", "1145"))`. Subsequent searches use the local index.
 
 ### Merged datasets
 

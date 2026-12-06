@@ -262,10 +262,10 @@ download_file <- function(url, refresh_after = NULL) {
     return(path)
   }
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  tmp <- paste0(path, ".part")
+  tmp <- tempfile(pattern = ".part-", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
   version <- http_download(url, tmp)
-  file.rename(tmp, path)
+  if (!file.rename(tmp, path)) stop("Could not publish downloaded file: ", path, call. = FALSE)
   write_meta(path, version)
   path
 }
